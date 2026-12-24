@@ -37,9 +37,9 @@ type
     function PictureSize(out Width, Height: Integer): Boolean;
     { Writes it into storage/app and Dir with a new name, and returns that name
       with Dir. 'public/...' can be reached by browsers when public/storage is a
-      link to it. }
-    function Store(const Dir: string): string;
-    function StoreAs(const Dir, Name: string): string;
+      link to it. Disk is one of Paravel.Storage, for programs that use it. }
+    function Store(const Dir: string; const Disk: string = ''): string;
+    function StoreAs(const Dir, Name: string; const Disk: string = ''): string;
     function GetMember(const Name: string; out Value: TData): Boolean; override;
     { As the browser says. Never use it as the name of a file. }
     property ClientName: string read FClientName;
@@ -91,6 +91,7 @@ type
     FModels: TData;
     FUser: TModel;
     FUserKnown: Boolean;
+    FToken: TDataObject;
     FQueued: TData;
     procedure SetParams(const Value: TData);
     procedure SetUser(Value: TModel);
@@ -178,6 +179,8 @@ type
     { For Paravel.Auth, which finds the user once in a request }
     property KnownUser: TModel read FUser write SetUser;
     property IsUserKnown: Boolean read FUserKnown write FUserKnown;
+    { For Paravel.Tokens: the token that came with this request, or nil }
+    property Token: TDataObject read FToken write FToken;
     { Request['title'] is Request.Input('title'). }
     property Values[const Name: string]: TData read GetInput; default;
   end;
@@ -250,6 +253,8 @@ var
   { Gets every page that a view has made. Paravel.Livewire adds its script. }
   PageFilter: TPageFilter = nil;
   { Paravel.Auth finds the user here. }
+  { nil without Paravel.Storage in the program }
+  StoreOnDisk: procedure(const Disk, Path, Content: string) = nil;
   FindUser: function(Request: TRequest): TModel = nil;
   { Paravel.Routing finds the model of a parameter, and raises EModelNotFound. }
   FindModel: function(Request: TRequest; const Name: string): TModel = nil;
@@ -420,23 +425,30 @@ begin
   Result := Name;
 end;
 
-function TUploadedFile.Store(const Dir: string): string;
+function TUploadedFile.Store(const Dir, Disk: string): string;
 var
   Name: string;
 begin
   Name := RandomToken(20);
   if Extension <> '' then
     Name := Name + '.' + Extension;
-  Result := StoreAs(Dir, Name);
+  Result := StoreAs(Dir, Name, Disk);
 end;
 
-function TUploadedFile.StoreAs(const Dir, Name: string): string;
+function TUploadedFile.StoreAs(const Dir, Name, Disk: string): string;
 begin
   Result := Name;
   if Dir <> '' then
     Result := ExcludeTrailingPathDelimiter(Dir) + '/' + Name;
   if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) then
     raise EParavel.CreateFmt('A file cannot be stored as "%s".', [Result]);
+  if Assigned(StoreOnDisk) then
+  begin
+    StoreOnDisk(Disk, Result, FContent);
+    Exit;
+  end;
+  if Disk <> '' then
+    raise EParavel.Create('The program needs Paravel.Storage for the disk ' + Disk + '.');
   ForceDirectories(ExtractFileDir(BasePath('storage/app/' + Result)));
   WriteFileText(BasePath('storage/app/' + Result), FContent);
 end;

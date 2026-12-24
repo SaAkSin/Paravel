@@ -141,6 +141,9 @@ type
     procedure WithSession(const Values: array of TData);
     { This user has logged in, for all following requests }
     procedure ActingAs(User: TModel);
+    { The same for an API: all following requests have a token with these abilities. The
+      table of Paravel.Tokens has to be there. }
+    procedure ActingWithToken(User: TModel; const Abilities: array of string);
     { For the next request: goes on until a page comes }
     procedure FollowingRedirects;
 
@@ -180,7 +183,8 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
-  Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail;
+  Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail,
+  Paravel.Storage, Paravel.Tokens, Paravel.Lang;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -590,6 +594,8 @@ begin
     Queue.StopFaking;
     Event.StopFaking;
     Http.StopFaking;
+    Storage.StopFaking;
+    Lang.SetLocale('');
     if Env('CACHE_STORE') = 'memory' then
       Cache.Flush;
     OnRequestError := nil;
@@ -819,6 +825,11 @@ end;
 procedure TFeatureTestCase.ActingAs(User: TModel);
 begin
   ChangeSession(['login_id', User.Key]);
+end;
+
+procedure TFeatureTestCase.ActingWithToken(User: TModel; const Abilities: array of string);
+begin
+  WithHeader('Authorization', 'Bearer ' + Tokens.Make(User, 'test', Abilities));
 end;
 
 procedure TFeatureTestCase.FollowingRedirects;

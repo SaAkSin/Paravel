@@ -70,6 +70,8 @@ type
     property Name: string read FName;
     property Related: TModelClass read FRelated;
     property ForeignKey: string read FForeignKey;
+    { '' without Morph }
+    property TypeColumn: string read FTypeColumn;
     property PivotTable: string read GetPivotTable;
   end;
 
@@ -675,7 +677,7 @@ type
   { A row. Use TModel<T> for the classes of a program. }
   TModel = class(TDataObject)
   private
-    FExists: Boolean;
+    FExists, FWasCreated: Boolean;
     FInfo: TModelInfo;
     { What is in the database, for the columns with a property }
     FOriginal: TData;
@@ -739,6 +741,8 @@ type
         function TPost.Comments: TModels<TComment>;
           Result := TModels<TComment>.From(Self, 'comments'); }
     function Related(const Name: string): TData;
+    { Whether Related has it already }
+    function IsLoaded(const Relation: string): Boolean;
     { For BelongsToMany: adds, removes or replaces the rows of the pivot table }
     procedure Attach(const Relation: string; const Keys: array of TData); overload;
     { One row with more columns, given as names and values in turn }
@@ -751,6 +755,8 @@ type
     function ToData: TData; override;
     { Whether it has a row in the database }
     property Exists: Boolean read FExists;
+    { Whether Save of this object has inserted it }
+    property WasCreated: Boolean read FWasCreated;
     { Any column, also one without a property }
     property Values[const Name: string]: TData read GetValue write SetValue; default;
   end;
@@ -4002,6 +4008,7 @@ begin
       if (FInfo.Relations[Index].Kind in [rkBelongsTo, rkMorphTo]) and
         (FInfo.Relations[Index].ForeignKey = Values.KeyAt(I)) then
         FRelations.Remove(FInfo.Relations[Index].Name);
+  FWasCreated := FWasCreated or Created;
   if Created then
   begin
     AfterCreate;
@@ -4203,6 +4210,11 @@ begin
   Result := Table(Pivot.PivotTable, Model.FInfo.ConnectionName).Where(Pivot.ForeignKey, Model.Key);
   if Pivot.FTypeColumn <> '' then
     Result.Where(Pivot.FTypeColumn, Pivot.TypeValue);
+end;
+
+function TModel.IsLoaded(const Relation: string): Boolean;
+begin
+  Result := FRelations.Has(Relation);
 end;
 
 procedure TModel.Attach(const Relation: string; const Key: TData; const Values: array of TData);

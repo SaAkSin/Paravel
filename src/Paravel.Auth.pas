@@ -32,6 +32,8 @@ type
   Auth = class
   public
     class procedure UseModel(ModelClass: TModelClass); static;
+    { nil without UseModel }
+    class function UserClass: TModelClass; static;
     { Logs in when there is a user with these columns and this password. Names and values
       come in turn. Remember keeps the user logged in after the browser is closed. }
     class function Attempt(const Credentials: array of TData; Remember: Boolean = False): Boolean;
@@ -255,6 +257,11 @@ end;
 class procedure Auth.UseModel(ModelClass: TModelClass);
 begin
   UserModel := ModelClass;
+end;
+
+class function Auth.UserClass: TModelClass;
+begin
+  Result := UserModel;
 end;
 
 class function Auth.Validate(const Credentials: array of TData): TModel;

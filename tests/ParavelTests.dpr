@@ -3,7 +3,7 @@ program ParavelTests;
 
 uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
-  ServiceTests, ModelTests, ValidationTests,
+  ServiceTests, ModelTests, ValidationTests, ApiTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -516,6 +516,10 @@ begin
   Run('connections', TestConnections);
   Run('languages', TestLanguages);
   Run('validation', TestValidation);
+  Run('storage', TestStorage);
+  Run('factories', TestFactories);
+  Run('tokens', TestTokens);
+  Run('resources', TestResources);
   Run('views', TestViews);
   Run('requests', TestRequests);
   Run('livewire', TestLivewire);
