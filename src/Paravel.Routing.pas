@@ -171,6 +171,7 @@ procedure ClearRoutes;
 { The program names its middleware before the server starts. There are:
     api             no session and no CSRF token, and errors as JSON
     throttle:60,1   60 requests in one minute from one address
+    throttle:api    the limit that RateLimiter.Define has named api
     signed          only addresses from SignedUrl
   Paravel.Auth has those for people who log in. }
 procedure RegisterMiddleware(const Name: string; Middleware: TMiddleware);
@@ -193,7 +194,8 @@ function RedirectRoute(const Name: string): TResponse; overload;
 implementation
 
 uses
-  StrUtils, DateUtils, Math, RegExpr, Paravel.View, Paravel.Crypto;
+  StrUtils, DateUtils, Math, RegExpr, Paravel.View, Paravel.Crypto,
+  Paravel.RateLimiter;
 
 type
   TNamedMiddleware = record
@@ -1221,73 +1223,59 @@ end;
 
 { throttle }
 
-type
-  TVisits = record
-    Key: string;
-    Count: Integer;
-    Until_: QWord;
-  end;
-
-var
-  Lock: TRTLCriticalSection;
-  Visits: array of TVisits;
-
+{ throttle:60,1 or throttle:name }
 function Throttle(Request: TRequest; const Next: TNext): TResponse;
 var
-  Most, I, Found, Free, Count: Integer;
+  Limits: TLimits;
+  Most, I, Left, Count, Remaining: Integer;
   Minutes: Double;
   Key: string;
-  Time, Until_: QWord;
   Error: EHttp;
 begin
-  Most := 60;
-  Minutes := 1;
-  if Length(Next.Args) > 0 then
-    Most := StrToIntDef(Next.Args[0], Most);
-  if Length(Next.Args) > 1 then
-    Minutes := StrToFloatDef(Next.Args[1], Minutes, PlainFormat);
-  Key := Request.Ip + ' ' + TRoute(Request.Route).Path;
-  Time := GetTickCount64;
-  EnterCriticalSection(Lock);
-  try
-    Found := -1;
-    Free := -1;
-    for I := 0 to High(Visits) do
-      if Visits[I].Until_ < Time then
-        Free := I
-      else if Visits[I].Key = Key then
-        Found := I;
-    if Found < 0 then
-    begin
-      Found := Free;
-      if Found < 0 then
-      begin
-        Found := Length(Visits);
-        SetLength(Visits, Found + 1);
-      end;
-      Visits[Found].Key := Key;
-      Visits[Found].Count := 0;
-      Visits[Found].Until_ := Time + Round(Minutes * 60000);
-    end;
-    Inc(Visits[Found].Count);
-    Count := Visits[Found].Count;
-    Until_ := Visits[Found].Until_;
-  finally
-    LeaveCriticalSection(Lock);
-  end;
-  if Count > Most then
+  Key := '';
+  if (Length(Next.Args) > 0) and not TryStrToInt(Next.Args[0], Most) then
   begin
-    Error := EHttp.Create(429);
-    Error.Headers['Retry-After'] := IntToStr((Until_ - Time) div 1000 + 1);
-    raise Error;
+    Key := Next.Args[0] + ' ';
+    Limits := RateLimiter.LimitsOf(Next.Args[0], Request);
+  end
+  else
+  begin
+    if Length(Next.Args) = 0 then
+      Most := 60;
+    Minutes := 1;
+    if Length(Next.Args) > 1 then
+      Minutes := StrToFloatDef(Next.Args[1], Minutes, PlainFormat);
+    Limits := [Limit.PerMinute(Most).By(Request.Ip + ' ' + TRoute(Request.Route).Path)];
+    Limits[0].Seconds := Max(Round(Minutes * 60), 1);
+  end;
+  Most := 0;
+  Left := MaxInt;
+  for I := 0 to High(Limits) do
+  begin
+    { Two limits can have the same key and other times. }
+    Count := RateLimiter.Hit(Key + IntToStr(I) + ' ' + Limits[I].Key, Limits[I].Seconds);
+    Remaining := Limits[I].Most - Count;
+    if Remaining < 0 then
+    begin
+      Error := EHttp.Create(429);
+      Error.Headers['Retry-After'] := IntToStr(Max(RateLimiter.AvailableIn(Key + IntToStr(I) +
+        ' ' + Limits[I].Key), 1));
+      raise Error;
+    end;
+    { The browser hears about the one that ends first. }
+    if Remaining < Left then
+    begin
+      Left := Remaining;
+      Most := Limits[I].Most;
+    end;
   end;
   Result := Next.Call(Request);
+  if Length(Limits) = 0 then Exit;
   Result.WithHeader('X-RateLimit-Limit', IntToStr(Most));
-  Result.WithHeader('X-RateLimit-Remaining', IntToStr(Most - Count));
+  Result.WithHeader('X-RateLimit-Remaining', IntToStr(Left));
 end;
 
 initialization
-  InitCriticalSection(Lock);
   Routes := TList.Create;
   Groups := TList.Create;
   Resources := TList.Create;

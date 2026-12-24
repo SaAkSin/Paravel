@@ -104,6 +104,8 @@ type
     Tries, Timeout, Sleep, MaxJobs, MaxSeconds: Integer;
     { One job, or all until there are no more }
     Once, StopWhenEmpty: Boolean;
+    { Also while the program is down for maintenance }
+    Force: Boolean;
   end;
 
 procedure RegisterJob(JobClass: TJobClass);
@@ -119,7 +121,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Classes, TypInfo, DateUtils, Math, Paravel.Model,
-  Paravel.Lang, Paravel.Logging, Paravel.Application;
+  Paravel.Lang, Paravel.Logging, Paravel.Maintenance, Paravel.Application;
 
 type
   TQueueRoute = record
@@ -559,6 +561,7 @@ begin
   Result.MaxSeconds := 0;
   Result.Once := False;
   Result.StopWhenEmpty := False;
+  Result.Force := False;
 end;
 
 { Takes the oldest job that may run now. Several workers can ask at the same time. }
@@ -741,7 +744,7 @@ begin
   Restart := RestartText;
   while not Stopping do
   begin
-    if TakeJob(Queues, Job) then
+    if (Options.Force or not Maintenance.IsDown) and TakeJob(Queues, Job) then
     begin
       DoJob(Job, Options, Note);
       Inc(Result);
@@ -775,6 +778,7 @@ begin
   Options.MaxSeconds := StrToIntDef(Option(Args, 'max-time', ''), 0);
   Options.Once := HasOption(Args, 'once');
   Options.StopWhenEmpty := HasOption(Args, 'stop-when-empty');
+  Options.Force := HasOption(Args, 'force');
   if Options.Timeout >= Env('DB_QUEUE_RETRY_AFTER', 90) then
     raise EParavel.Create('--timeout has to be less than DB_QUEUE_RETRY_AFTER, which is 90 ' +
       'without it. Otherwise two workers would do the same job.');
@@ -864,7 +868,7 @@ end;
 
 initialization
   RegisterCommand('queue:work', 'Do the jobs of the queue: --queue=default --tries=1 --timeout=60 ' +
-    '--sleep=3 --once --stop-when-empty --max-jobs=0 --max-time=0', Work);
+    '--sleep=3 --once --stop-when-empty --max-jobs=0 --max-time=0 --force', Work);
   RegisterCommand('queue:failed', 'Show the jobs that have failed', ListFailed);
   RegisterCommand('queue:retry', 'Try failed jobs again: 5 or all', RetryFailed);
   RegisterCommand('queue:forget', 'Forget failed jobs: 5 or all', ForgetFailed);

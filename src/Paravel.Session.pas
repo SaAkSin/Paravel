@@ -1,5 +1,9 @@
 { What the program remembers about a browser between two requests. The browser
-  only has a random number in a cookie. The values are in storage/sessions. }
+  only has a random number in a cookie. SESSION_DRIVER in .env says where the values are:
+
+    file       storage/sessions. This is the default.
+    database   the table sessions, which TSession.CreateTable makes in a migration. Several
+               servers with one database need it. }
 unit Paravel.Session;
 
 {$mode delphi}{$H+}
@@ -23,6 +27,11 @@ type
   public
     { Id comes from the cookie. A wrong or old one makes a new session. }
     constructor Create(const AId: string);
+    { The table for SESSION_DRIVER=database }
+    class procedure CreateTable; static;
+    class procedure DropTable; static;
+    { Ends the sessions of all browsers. Returns how many }
+    class function DeleteAll: Integer; static;
     destructor Destroy; override;
     procedure Save;
     function Has(const Name: string): Boolean;
@@ -52,7 +61,7 @@ function SessionLifetime: Integer;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} DateUtils;
+  {$ifdef UNIX}BaseUnix,{$endif} DateUtils, Paravel.Crypto, Paravel.Database, Paravel.Model;
 
 const
   TokenName = '_token';
@@ -103,12 +112,97 @@ begin
   FindClose(Search);
 end;
 
-{ Deletes the files of sessions that have ended }
+{ The two places }
+
+function InDatabase: Boolean;
+var
+  Driver: string;
+begin
+  Driver := Env('SESSION_DRIVER', 'file');
+  Result := Driver = 'database';
+  if not Result and (Driver <> 'file') then
+    raise EParavel.CreateFmt('There is no session driver "%s". It can be file or database.',
+      [Driver]);
+end;
+
+{ Whoever can read the table should not be able to take over a session. }
+function SessionKey(const Id: string): string;
+begin
+  Result := ToHex(Sha256(Id));
+end;
+
+{ The time before which a session has ended }
+function OldestTime: Int64;
+begin
+  Result := DateTimeToUnix(Now, False) - SessionLifetime * 60;
+end;
+
+function ReadSession(const Id: string; out Text: string): Boolean;
+var
+  Rows: TDataArray;
+begin
+  Text := '';
+  if InDatabase then
+  begin
+    Rows := DB.Select('select `payload` from `sessions` where `id` = ? and `last_activity` > ?',
+      [SessionKey(Id), OldestTime]);
+    Result := Rows <> nil;
+    if Result then
+      Text := Rows[0]['payload'].AsString;
+    Exit;
+  end;
+  Result := not IsOld(SessionFile(Id));
+  if Result then
+    try
+      Text := ReadFileText(SessionFile(Id));
+    except
+      { Deleted a moment ago }
+      Result := False;
+    end;
+end;
+
+procedure WriteSession(const Id, Text: string);
+var
+  Name, Temporary: string;
+begin
+  if InDatabase then
+  begin
+    Table('sessions').Upsert([Pairs(['id', SessionKey(Id), 'payload', Text, 'last_activity',
+      DateTimeToUnix(Now, False)])], ['id']);
+    Exit;
+  end;
+  Name := SessionFile(Id);
+  ForceDirectories(ExtractFileDir(Name));
+  { Two requests of a browser can end at the same time. Each of them writes a file
+    of its own first, so that nobody reads half of one. }
+  Temporary := Name + '.' + RandomToken(4);
+  WriteFileText(Temporary, Text);
+  {$ifdef UNIX}
+  fpChmod(Temporary, &600);
+  {$endif}
+  if not RenameFile(Temporary, Name) then
+    DeleteFile(Temporary);
+end;
+
+procedure DeleteSession(const Id: string);
+begin
+  if InDatabase then
+    DB.Statement('delete from `sessions` where `id` = ?', [SessionKey(Id)])
+  else
+    DeleteFile(SessionFile(Id));
+end;
+
+{ Deletes the sessions that have ended }
 procedure CleanUp;
 var
   Search: TSearchRec;
   Dir: string;
 begin
+  if InDatabase then
+  begin
+    DB.Statement('delete from `sessions` where `last_activity` <= ?', [OldestTime]);
+    Exit;
+  end;
   Dir := SessionDirectory;
   if FindFirst(Dir + '*.json', 0, Search) = 0 then
     repeat
@@ -144,18 +238,17 @@ end;
 procedure TSession.Load;
 var
   Saved: TData;
-  Name: string;
+  Text: string;
   I: Integer;
 begin
-  Name := SessionFile(FId);
   { A browser cannot choose the number of a new session. }
-  if IsOld(Name) then
+  if not ReadSession(FId, Text) then
   begin
     FId := '';
     Exit;
   end;
   try
-    Saved := ParseJson(ReadFileText(Name));
+    Saved := ParseJson(Text);
   except
     on E: Exception do
     begin
@@ -173,7 +266,6 @@ procedure TSession.Save;
 var
   Saved, Names: TData;
   I: Integer;
-  Name, Temporary: string;
 begin
   for I := 0 to FOld.Count - 1 do
     if FNew.IndexOf(FOld[I]) < 0 then
@@ -184,19 +276,9 @@ begin
   Saved := TData.Map;
   Saved['data'] := FData;
   Saved['flash'] := Names;
-  Name := SessionFile(FId);
-  ForceDirectories(ExtractFileDir(Name));
-  { Two requests of a browser can end at the same time. Each of them writes a file
-    of its own first, so that nobody reads half of one. }
-  Temporary := Name + '.' + RandomToken(4);
-  WriteFileText(Temporary, ToJson(Saved));
-  {$ifdef UNIX}
-  fpChmod(Temporary, &600);
-  {$endif}
-  if not RenameFile(Temporary, Name) then
-    DeleteFile(Temporary);
+  WriteSession(FId, ToJson(Saved));
   if FStale <> '' then
-    DeleteFile(SessionFile(FStale));
+    DeleteSession(FStale);
   FStale := '';
   if Random(50) = 0 then
     if TryEnterCriticalSection(Lock) <> 0 then
@@ -205,6 +287,36 @@ begin
       finally
         LeaveCriticalSection(Lock);
       end;
+end;
+
+class procedure TSession.CreateTable;
+begin
+  with Schema.CreateTable('sessions') do
+  begin
+    Str('id', 64).Primary;
+    LongText('payload');
+    BigInt('last_activity').Index;
+  end;
+end;
+
+class procedure TSession.DropTable;
+begin
+  Schema.DropIfExists('sessions');
+end;
+
+class function TSession.DeleteAll: Integer;
+var
+  Search: TSearchRec;
+begin
+  if InDatabase then
+    Exit(DB.Statement('delete from `sessions`', []));
+  Result := 0;
+  if FindFirst(SessionDirectory + '*.json', 0, Search) = 0 then
+    repeat
+      if DeleteFile(SessionDirectory + Search.Name) then
+        Inc(Result);
+    until FindNext(Search) <> 0;
+  FindClose(Search);
 end;
 
 function TSession.GetValue(const Name: string): TData;

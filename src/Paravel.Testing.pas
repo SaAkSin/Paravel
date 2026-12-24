@@ -184,7 +184,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
   Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail,
-  Paravel.Storage, Paravel.Tokens, Paravel.Lang;
+  Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -590,6 +590,7 @@ begin
   try
     inherited RunBare;
   finally
+    RateLimiter.Reset;
     Mail.StopFaking;
     Queue.StopFaking;
     Event.StopFaking;
@@ -1069,6 +1070,8 @@ begin
   { Slow hashes and real mails have no place in tests. }
   SetEnv('BCRYPT_ROUNDS', '4');
   SetEnv('CACHE_STORE', 'memory');
+  SetEnv('THROTTLE_STORE', 'memory');
+  SetEnv('SESSION_DRIVER', 'file');
   SetEnv('QUEUE_CONNECTION', 'sync');
   SetEnv('MAIL_MAILER', 'array');
   LoadEnv(BasePath('.env.testing'));

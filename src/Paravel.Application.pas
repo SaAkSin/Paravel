@@ -66,7 +66,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
   Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
-  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging;
+  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging, Paravel.Maintenance;
 
 type
   TNamedCommand = record
@@ -76,7 +76,7 @@ type
 
 const
   { With the most important ones first }
-  OwnCommands: array[0..11, 0..1] of string = (
+  OwnCommands: array[0..13, 0..1] of string = (
     ('serve', 'Start the web server: --host=127.0.0.1 --port=8000'),
     ('migrate', 'Run the migrations that have not run: --seed'),
     ('migrate:rollback', 'Undo the last migrations: --step=1'),
@@ -86,6 +86,9 @@ const
     ('route:list', 'Show all routes'),
     ('key:generate', 'Write a new APP_KEY into .env: --show --force'),
     ('storage:link', 'Make public/storage lead to storage/app/public'),
+    ('down', 'Show a page for maintenance: --secret= --with-secret --retry=60 --refresh=15 ' +
+      '--status=503 --except=api/*'),
+    ('up', 'End the maintenance'),
     ('session:clear', 'Delete all sessions'),
     ('vite:install', 'Add the files that Vite needs for CSS and JavaScript'),
     ('list', 'Show the commands'));
@@ -385,6 +388,33 @@ begin
     Result.WithHeader('Cache-Control', 'no-cache');
 end;
 
+{ nil unless the program is down for this request }
+function MaintenancePage(Request: TRequest): TResponse;
+var
+  Options: TData;
+  Status: Integer;
+begin
+  Result := nil;
+  if not Maintenance.IsDown then Exit;
+  Options := Maintenance.State;
+  if Options.IsNull or Maintenance.LetsIn(Request, Options, Result) or (Result <> nil) then Exit;
+  Status := 503;
+  if Options.Has('status') then
+    Status := Options['status'].AsInteger;
+  if Request.WantsJson then
+    Result := ErrorJson(Status, StatusText(Status))
+  else
+  begin
+    { The page needs no session, which may be in a database that is not there. }
+    Request.Stateless := True;
+    Result := PlainPage(Status, StatusText(Status));
+  end;
+  if Options.Has('retry') then
+    Result.WithHeader('Retry-After', Options['retry'].AsString);
+  if Options.Has('refresh') then
+    Result.WithHeader('Refresh', Options['refresh'].AsString);
+end;
+
 procedure AddCookie(Request: TRequest; Response: TResponse);
 begin
   Request.Session.Save;
@@ -427,6 +457,8 @@ begin
         if Response = nil then
           Response := CorsPreflight(Request);
         if Response = nil then
+          Response := MaintenancePage(Request);
+        if Response = nil then
           Response := Dispatch(Request);
         { Views read from the database as well. }
         Response.Prepare;
@@ -443,7 +475,11 @@ begin
       begin
         Request.SendQueuedCookies(Response);
         if Request.HasSession then
+        begin
+          { The session has to stay, whatever the program has left open. }
+          DB.RollbackAll;
           AddCookie(Request, Response);
+        end;
         AddCorsHeaders(Request, Response);
       end;
       Response.SendTo(Reply);
@@ -615,20 +651,50 @@ begin
 end;
 
 procedure SessionClear;
-var
-  Search: TSearchRec;
-  Dir: string;
-  Count: Integer;
 begin
-  Dir := BasePath('storage/sessions/');
-  Count := 0;
-  if FindFirst(Dir + '*.json', 0, Search) = 0 then
-    repeat
-      if DeleteFile(Dir + Search.Name) then
-        Inc(Count);
-    until FindNext(Search) <> 0;
-  FindClose(Search);
-  Say(Format('%d sessions deleted.', [Count]));
+  Say(Format('%d sessions deleted.', [TSession.DeleteAll]));
+end;
+
+procedure GoDown(const Args: TStringArray);
+var
+  Options, Except_: TData;
+  Name, Value: string;
+  Number: Integer;
+begin
+  Options := TData.Map;
+  for Name in ['retry', 'refresh', 'status'] do
+  begin
+    Value := Option(Args, Name, '');
+    if Value = '' then Continue;
+    if not TryStrToInt(Value, Number) or (Number < 1) then
+      raise EParavel.CreateFmt('--%s needs a number.', [Name]);
+    Options[Name] := Number;
+  end;
+  if Options.Has('status') and ((Options['status'].AsInteger < 200) or
+    (Options['status'].AsInteger > 599)) then
+    raise EParavel.Create('--status is the status of the answer, such as 503.');
+  Options['secret'] := Option(Args, 'secret', '');
+  if HasOption(Args, 'with-secret') then
+    Options['secret'] := RandomToken(16);
+  Except_ := TData.List;
+  for Value in SplitText(Option(Args, 'except', ''), ',') do
+    if Trim(Value) <> '' then
+      { As in Request.Matches, without the slash in front }
+      Except_.Add(IfThen(StartsWith('/', Trim(Value)), Copy(Trim(Value), 2, MaxInt), Trim(Value)));
+  Options['except'] := Except_;
+  Maintenance.Down(Options);
+  Say('The program is down for maintenance. The command up ends it.');
+  if Options['secret'].AsString <> '' then
+    Say('This address lets you in: ' + ExcludeTrailingPathDelimiter(Env('APP_URL',
+      'http://localhost')) + '/' + UrlEncode(Options['secret'].AsString));
+end;
+
+procedure GoUp;
+begin
+  if Maintenance.Up then
+    Say('The program is up again.')
+  else
+    Say('The program was not down.');
 end;
 
 procedure KeyGenerate(const Args: TStringArray);
@@ -814,6 +880,10 @@ begin
     KeyGenerate(Args)
   else if Name = 'storage:link' then
     StorageLink
+  else if Name = 'down' then
+    GoDown(Args)
+  else if Name = 'up' then
+    GoUp
   else if Name = 'session:clear' then
     SessionClear
   else if Name = 'vite:install' then

@@ -35,7 +35,7 @@ type
     FFrom, FUntil: string;
     FTest: TScheduleTest;
     FOverlapMinutes: Integer;
-    FOneServer: Boolean;
+    FOneServer, FInMaintenance: Boolean;
     function SetTime(const Text: string): TScheduledTask;
     function Field(Index: Integer; const Value: string): TScheduledTask;
   public
@@ -77,6 +77,8 @@ type
     { On one of several servers. They need the same cache: CACHE_STORE=database }
     function OnOneServer: TScheduledTask;
     { Whether it belongs into the minute of Time }
+    { Not left out while the program is down for maintenance }
+    function EvenInMaintenanceMode: TScheduledTask;
     function IsDue(Time: TDateTime): Boolean;
     function Expression: string;
     property Name: string read FName;
@@ -100,7 +102,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} Classes, DateUtils, StrUtils, Process, Paravel.Database, Paravel.Cache,
-  Paravel.Lang, Paravel.Logging, Paravel.Application;
+  Paravel.Lang, Paravel.Logging, Paravel.Maintenance, Paravel.Application;
 
 var
   Tasks: TList;
@@ -344,12 +346,20 @@ begin
   end;
 end;
 
+function TScheduledTask.EvenInMaintenanceMode: TScheduledTask;
+begin
+  FInMaintenance := True;
+  Result := Self;
+end;
+
 function TScheduledTask.IsDue(Time: TDateTime): Boolean;
 var
   Weekday, Start, Stop, Minute, H, M: Integer;
   OnDay, OnWeekday: Boolean;
 begin
   if (FEnvironments <> '') and (Pos(',' + Env('APP_ENV', 'production') + ',', FEnvironments) = 0) then
+    Exit(False);
+  if not FInMaintenance and Maintenance.IsDown then
     Exit(False);
   Weekday := DayOfTheWeek(Time) mod 7;
   OnDay := FieldFits(FFields[2], DayOf(Time), 1, 31);
