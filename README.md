@@ -1,8 +1,47 @@
 # Paravel
+> Laravel의 구조와 이름을 따른 Object Pascal 웹 프레임워크
 
-Laravel의 구조와 이름을 따른 Object Pascal 웹 프레임워크입니다. 라우트, 컨트롤러, 미들웨어, 모델, 마이그레이션, 블레이드 템플릿을 Pascal로 씁니다. 컴파일한 실행 파일 하나가 웹서버이고 명령이기도 합니다.
+[![MIT 라이선스][license-image]][license]
+[![Free Pascal 3.2.4][fpc-image]][fpc-url]
+
+Laravel을 아는 사람이 라우트, 컨트롤러, 미들웨어, 모델, 마이그레이션, 블레이드 템플릿을 Pascal로 쓸 수 있습니다. 컴파일한 실행 파일 하나가 웹서버이고 명령이기도 합니다.
 
 Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레임워크를 씁니다. IDE 없이 Free Pascal만으로도 쓸 수 있습니다. Laravel의 공식 프로젝트는 아닙니다.
+
+![예제 Notes에 메모 세 개를 더한 화면](docs/images/notes.png)
+
+## 설치
+
+Free Pascal 3.2.4가 필요합니다. SQLite를 쓰려면 SQLite 라이브러리가, MySQL을 쓰려면 MySQL 클라이언트 라이브러리가 있어야 합니다. macOS에는 SQLite가 들어 있습니다.
+
+저장소를 받아 예제 `Notes`를 빌드합니다.
+
+```sh
+git clone https://github.com/SaAkSin/Paravel.git
+cd Paravel
+scripts/build.sh examples/Notes/Notes.dpr
+```
+
+## 사용 예
+
+예제의 폴더에서 테이블을 만들고 서버를 시작합니다.
+
+```sh
+cd examples/Notes
+cp .env.example .env
+bin/Notes migrate
+bin/Notes
+```
+
+서버가 시작되면 주소가 나옵니다.
+
+```text
+Server running on http://127.0.0.1:8000
+```
+
+브라우저에서 이 주소를 열고 메모를 적은 뒤 **Add**를 누르면 목록에 더해집니다. `Ctrl+C`로 멈춥니다. `bin/Notes list`는 모든 명령을 보여 줍니다.
+
+코드는 Laravel과 비슷합니다. 라우트와 쿼리는 이렇게 씁니다.
 
 ```pascal
 Route.Get('/posts/{post}', TPostController.Show).Name('posts.show').WhereNumber('post');
@@ -11,6 +50,8 @@ Route.Get('/admin', TAdminController.Index).Middleware(['admin', 'throttle:60,1'
 Posts := TPost.Where('votes', '>', 10).WithRelated(['comments']).Latest.Paginate(15);
 Result := View('posts.index', ['posts', Posts]);
 ```
+
+뷰는 블레이드 템플릿입니다.
 
 ```html
 @extends('layouts.app')
@@ -21,52 +62,53 @@ Result := View('posts.index', ['posts', Posts]);
 @endsection
 ```
 
-## 시작하기
-
-Free Pascal 3.2.4가 필요합니다. SQLite를 쓰려면 SQLite 라이브러리가, MySQL을 쓰려면 MySQL 클라이언트 라이브러리가 있어야 합니다. macOS에는 SQLite가 들어 있습니다.
-
-```sh
-scripts/build.sh examples/Notes/Notes.dpr
-cd examples/Notes
-cp .env.example .env
-bin/Notes migrate
-bin/Notes
-```
-
-브라우저에서 `http://127.0.0.1:8000`을 엽니다. `bin/Notes list`는 모든 명령을 보여 줍니다.
-
-직접 만든 프로그램은 `src`와 `vendor/lnet`을 유닛 검색 경로(`-Fu`)에, `vendor/lnet`을 포함 파일 경로(`-Fi`)에 더하고 `-Mdelphi -Fcutf8`로 컴파일합니다. 프로그램에는 `Paravel.Application`을 첫 유닛으로 적고 `Application.Run`을 부릅니다.
-
-## 구성
-
-| 유닛 | 내용 |
+| 하고 싶은 일 | 문서 |
 | --- | --- |
-| `Paravel.Application` | 프로그램의 시작점과 명령(`serve`, `migrate`, `db:seed`, `route:list` 등) |
-| `Paravel.Routing` | 라우트, 그룹, 미들웨어, 라우트의 주소 |
-| `Paravel.Http` | 요청과 응답 |
-| `Paravel.Session` | 세션 |
-| `Paravel.Validation` | `required\|max:255` 같은 규칙으로 하는 입력 검사 |
-| `Paravel.View` | 블레이드 템플릿 |
-| `Paravel.Model` | 쿼리 빌더와 모델 |
-| `Paravel.Database` | SQLite와 MySQL 접속, 스키마, 마이그레이션, 시더 |
-| `Paravel.Server` | 웹서버 |
-| `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
-| `Paravel.MySqlLib` | MySQL 클라이언트 라이브러리 |
+| 내 프로젝트를 처음부터 만들기 | [새 프로젝트 만들기](docs/getting-started.md) |
+| 주소를 정하고 요청에 답하기 | [라우트와 컨트롤러](docs/routing.md), [입력 검사](docs/validation.md) |
+| 화면 만들기 | [뷰](docs/views.md) |
+| 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
+| 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
-- 모델의 `published` 속성이 열입니다. 관계(`HasMany`, `BelongsTo` 등), 소프트 삭제, 트랜잭션, 페이지 나누기가 있습니다.
-- 뷰는 `resources/views`의 `.blade.html` 파일이고 실행 중에 읽습니다. PHP 코드는 쓸 수 없고, 변수, 연산자와 자주 쓰는 함수만 됩니다.
-- 폼은 `@csrf`가 있어야 받습니다.
-- 설정은 `.env`에서 읽습니다. 프로젝트 폴더는 스스로 찾고, 환경 변수 `PARAVEL_BASE_PATH`로 정할 수도 있습니다. MySQL 라이브러리가 다른 위치에 있으면 `PARAVEL_LIBMYSQL`에 파일 이름을 정합니다.
-- 웹서버에는 HTTPS가 없으므로 공개할 때는 nginx 같은 프록시 뒤에 두세요.
+_모든 문서는 [문서 목록](docs/README.md)에 있습니다._
 
-아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS
+## 개발 환경
 
-## 시험
+설치에 쓴 도구만 있으면 됩니다. 시험은 프레임워크와 예제를 빌드해서 실행합니다.
 
 ```sh
 tests/run.sh
 ```
 
-## 라이선스
+유닛이 하는 일은 [소스 구성과 시험](docs/development.md)에 있습니다.
 
-MIT입니다(`LICENSE`). `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다(`vendor/lnet/LICENSE`, `LICENSE.ADDON`).
+## 릴리스 이력
+
+* 아직 정식 릴리스가 없습니다. `main` 브랜치를 쓰세요.
+    * 추가: 라우트, 미들웨어, 세션, 입력 검사, 블레이드 템플릿
+    * 추가: SQLite와 MySQL, 마이그레이션, 시더, 모델과 관계
+    * 추가: 웹서버와 명령
+
+아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS
+
+## 정보
+
+ARTGRAMMER – [@SaAkSin](https://github.com/SaAkSin)
+
+Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)).
+
+<https://github.com/SaAkSin/Paravel>
+
+## 기여 방법
+
+1. 저장소를 포크합니다(<https://github.com/SaAkSin/Paravel/fork>).
+2. 기능 브랜치를 만듭니다(`git checkout -b feature/foo-bar`).
+3. 고친 뒤 `tests/run.sh`가 통과하는지 확인합니다. 사용법이 바뀌면 `docs`의 문서도 함께 고칩니다.
+4. 커밋하고 올립니다(`git commit -am "Add foo bar"`, `git push origin feature/foo-bar`).
+5. Pull Request를 만듭니다.
+
+<!-- 배지와 링크 -->
+[license-image]: https://img.shields.io/badge/license-MIT-0B5563?style=flat-square
+[license]: LICENSE
+[fpc-image]: https://img.shields.io/badge/Free%20Pascal-3.2.4-FFB020?style=flat-square
+[fpc-url]: https://www.freepascal.org
