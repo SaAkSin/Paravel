@@ -1,0 +1,66 @@
+# 새 프로젝트 만들기
+
+[문서 목록](README.md)
+
+아띠 스튜디오 없이 Free Pascal만으로 프로젝트를 만드는 방법입니다. 가장 작은 예제는 `examples/Notes`이고, 복사해서 시작해도 됩니다.
+
+## 폴더 구조
+
+```text
+Notes/
+  Notes.dpr                 프로그램 파일
+  .env                      이 컴퓨터의 설정
+  app/controllers/          컨트롤러
+  app/models/               모델
+  database/migrations/      마이그레이션
+  routes/                   라우트
+  resources/views/          블레이드 템플릿
+  public/                   그대로 내보내는 파일(CSS, 그림)
+  storage/                  세션, 로그, 올라온 파일
+```
+
+`.pas` 파일의 위치는 정해져 있지 않습니다. `resources/views`, `public`, `storage`, `.env`는 이름이 같아야 합니다. `storage`는 필요할 때 만들어집니다.
+
+## 프로그램 파일
+
+`Paravel.Application`을 첫 유닛으로 적고 `Application.Run`을 부릅니다. 모델, 마이그레이션, 라우트의 유닛도 `uses`에 있어야 프로그램에 들어갑니다.
+
+```pascal
+program Notes;
+
+{$APPTYPE CONSOLE}
+
+uses
+  Paravel.Application,
+  Models.Note in 'app\models\Models.Note.pas',
+  M2026_01_01_000000_create_notes_table in 'database\migrations\M2026_01_01_000000_create_notes_table.pas',
+  Controllers.Note in 'app\controllers\Controllers.Note.pas',
+  Routes.Web in 'routes\Routes.Web.pas';
+
+begin
+  Application.Run;
+end.
+```
+
+## 컴파일
+
+`scripts/build.sh`에 프로그램 파일을 주면 그 옆의 `bin` 폴더에 실행 파일을 만듭니다.
+
+```sh
+scripts/build.sh /path/to/Notes.dpr
+```
+
+직접 컴파일할 때는 `src`와 `vendor/lnet`을 유닛 검색 경로에, `vendor/lnet`을 포함 파일 경로에 더합니다.
+
+```sh
+fpc -Mdelphi -Fcutf8 -Fu/path/to/Paravel/src -Fu/path/to/Paravel/vendor/lnet \
+  -Fi/path/to/Paravel/vendor/lnet Notes.dpr
+```
+
+## 프로젝트 폴더를 찾는 순서
+
+실행 파일은 `.env`나 `resources/views`가 있는 폴더를 프로젝트 폴더로 봅니다.
+
+1. 환경 변수 `PARAVEL_BASE_PATH`에 적은 폴더
+2. 지금 폴더
+3. 실행 파일이 있는 폴더와 그 위로 세 단계까지
