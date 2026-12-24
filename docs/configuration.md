@@ -12,6 +12,7 @@
 | `APP_DEBUG` | `false` | 오류 페이지에 자세한 내용 표시 |
 | `APP_LOCALE` | `en` | `ko`이면 입력 검사의 메시지가 한국어 |
 | `APP_URL` | `http://localhost` | 요청에서 주소를 알 수 없을 때 쓰는 주소 |
+| `ASSET_URL` | 없음 | CSS, JavaScript, 그림을 내보내는 다른 서버의 주소. [CSS와 JavaScript](assets.md) |
 | `SERVER_HOST` | `127.0.0.1` | 받을 주소. `0.0.0.0`은 모든 주소 |
 | `SERVER_PORT` | `8000` | 포트 |
 | `SERVER_WORKERS` | `8` | 동시에 답하는 스레드 수 |
@@ -41,6 +42,7 @@
 | `route:list --json` | 모든 라우트 |
 | `storage:link` | `public/storage`를 `storage/app/public`으로 연결 |
 | `session:clear` | 모든 세션 지우기 |
+| `vite:install` | [Vite](assets.md)에 필요한 파일 만들기 |
 | `list` | 모든 명령 |
 
 `APP_ENV`가 `production`이면 데이터베이스를 바꾸는 명령에 `--force`를 붙여야 합니다. `migrate:fresh`는 자료를 모두 지웁니다.
@@ -52,7 +54,7 @@
 ## 서버에 올리기
 
 1. `.env`에 `APP_ENV=production`과 `APP_DEBUG=false`를 적습니다.
-2. 실행 파일과 함께 `resources`, `public`을 올립니다. 뷰는 실행 파일에 들어 있지 않습니다.
+2. 실행 파일과 함께 `resources`, `public`을 올립니다. 뷰는 실행 파일에 들어 있지 않습니다. [Vite](assets.md)를 쓰면 올리기 전에 `npm run build`를 실행합니다. `public/hot`은 올리지 않습니다.
 3. `migrate --force`를 실행합니다.
 4. 서버를 systemd 같은 서비스로 등록합니다. `SIGTERM`을 받으면 끝납니다.
 5. 웹서버에는 HTTPS가 없으므로 nginx 같은 프록시 뒤에 둡니다. 프록시의 주소를 `TRUSTED_PROXIES`에 적어야 `https` 주소와 방문자의 IP를 바르게 압니다.

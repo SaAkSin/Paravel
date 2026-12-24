@@ -8,6 +8,7 @@
 | [라우트와 컨트롤러](routing.md) | 라우트, 그룹, 미들웨어, 요청, 응답, 세션 |
 | [입력 검사](validation.md) | 규칙 목록, 오류 메시지, 직접 만드는 규칙 |
 | [뷰](views.md) | 블레이드 템플릿, 레이아웃, 컴포넌트 |
+| [CSS와 JavaScript](assets.md) | `public`의 파일, Vite, 캐시 |
 | [데이터베이스](database.md) | 접속, 마이그레이션, 시더, SQL, 트랜잭션 |
 | [모델](models.md) | 열, 쿼리, 관계, 소프트 삭제, 페이지 나누기 |
 | [설정, 명령, 배포](configuration.md) | `.env`, 명령, 서버에 올리기 |

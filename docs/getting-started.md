@@ -19,7 +19,7 @@ Notes/
   storage/                  세션, 로그, 올라온 파일
 ```
 
-`.pas` 파일의 위치는 정해져 있지 않습니다. `resources/views`, `public`, `storage`, `.env`는 이름이 같아야 합니다. `storage`는 필요할 때 만들어집니다.
+`.pas` 파일의 위치는 정해져 있지 않습니다. `resources/views`, `public`, `storage`, `.env`는 이름이 같아야 합니다. `storage`는 필요할 때 만들어집니다. CSS와 JavaScript를 묶어 주는 Vite는 [나중에 더할 수 있습니다](assets.md).
 
 ## 프로그램 파일
 

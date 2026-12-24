@@ -67,6 +67,7 @@ Result := View('posts.index', ['posts', Posts]);
 | 내 프로젝트를 처음부터 만들기 | [새 프로젝트 만들기](docs/getting-started.md) |
 | 주소를 정하고 요청에 답하기 | [라우트와 컨트롤러](docs/routing.md), [입력 검사](docs/validation.md) |
 | 화면 만들기 | [뷰](docs/views.md) |
+| CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
 | 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
@@ -88,6 +89,7 @@ tests/run.sh
     * 추가: 라우트, 미들웨어, 세션, 입력 검사, 블레이드 템플릿
     * 추가: SQLite와 MySQL, 마이그레이션, 시더, 모델과 관계
     * 추가: 웹서버와 명령
+    * 추가: Vite, `ASSET_URL`, 정적 파일의 캐시 헤더
 
 아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS
 
