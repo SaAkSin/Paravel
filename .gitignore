@@ -35,6 +35,7 @@ lib/
 # Paravel
 /build/
 /examples/*/bin/
+/examples/*/tests/bin/
 /examples/*/storage/
 /examples/*/database/*.sqlite*
 .DS_Store

@@ -11,6 +11,22 @@ mkdir -p "$OUT/units" "$OUT/work"
 compile -gl -Cr -Co -FU"$OUT/units" -FE"$OUT" tests/ParavelTests.dpr
 "$OUT/ParavelTests" "$OUT/work"
 
+# The tests of an example. They must not touch the database of its .env.
+SITE=$PWD/$OUT/site
+mkdir -p "$SITE"
+cp -R examples/Notes/app examples/Notes/database examples/Notes/resources examples/Notes/routes \
+  examples/Notes/tests examples/Notes/.env.example "$SITE"
+cp "$SITE/.env.example" "$SITE/.env"
+FPCFLAGS="$FPCFLAGS -gl" scripts/build.sh "$SITE/tests/NotesTests.dpr"
+"$SITE/tests/bin/NotesTests"
+[ ! -e "$SITE/database/database.sqlite" ]
+grep '^DB_' "$SITE/.env" > "$SITE/.env.testing"
+if "$SITE/tests/bin/NotesTests" --filter=Feature --filter=NotesTest > "$SITE/refused.txt"; then
+  echo "The tests have used the database of .env." >&2
+  exit 1
+fi
+grep -q 'The tests would delete the database of .env' "$SITE/refused.txt"
+
 # The examples, with databases of their own
 export APP_ENV=local
 for NAME in Notes Todos; do

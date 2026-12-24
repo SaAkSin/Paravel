@@ -19,6 +19,8 @@
 | `Paravel.Model` | 쿼리 빌더와 모델 |
 | `Paravel.Database` | SQLite와 MySQL 접속, 스키마, 마이그레이션, 시더 |
 | `Paravel.Server` | 웹서버 |
+| `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
+| `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
 | `Paravel.MySqlLib` | MySQL 클라이언트 라이브러리 |
 
@@ -32,7 +34,7 @@
 tests/run.sh
 ```
 
-시험 프로그램을 빌드해서 실행하고, `examples`의 예제를 빌드해서 마이그레이션과 라우트 목록까지 확인합니다. 결과는 `build/tests`에 남습니다.
+시험 프로그램을 빌드해서 실행하고, `examples`의 예제를 빌드해서 예제의 테스트, 마이그레이션과 라우트 목록까지 확인합니다. 결과는 `build/tests`에 남습니다.
 
 다른 컴파일러를 쓰려면 환경 변수 `FPC`에 경로를, 옵션을 더하려면 `FPCFLAGS`에 적습니다.
 

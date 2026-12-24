@@ -70,6 +70,7 @@ Result := View('posts.index', ['posts', Posts]);
 | JavaScript 없이 움직이는 화면 만들기 | [Livewire](docs/livewire.md) |
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
 | 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
+| 프로젝트의 테스트를 쓰고 실행하기 | [테스트](docs/testing.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
 _모든 문서는 [문서 목록](docs/README.md)에 있습니다._
@@ -91,6 +92,7 @@ tests/run.sh
     * 추가: SQLite와 MySQL, 마이그레이션, 시더, 모델과 관계
     * 추가: 웹서버와 명령
     * 추가: Livewire 컴포넌트와 예제 Todos
+    * 추가: `tests/Unit`과 `tests/Feature`의 테스트
     * 추가: Vite, `ASSET_URL`, 정적 파일의 캐시 헤더
 
 아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS

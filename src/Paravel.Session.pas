@@ -67,9 +67,18 @@ begin
     Result := 1;
 end;
 
+{ Tests have a directory of their own. }
+function SessionDirectory: string;
+begin
+  Result := Env('SESSION_PATH');
+  if Result = '' then
+    Result := BasePath('storage/sessions');
+  Result := IncludeTrailingPathDelimiter(Result);
+end;
+
 function SessionFile(const Id: string): string;
 begin
-  Result := BasePath('storage/sessions/') + Id + '.json';
+  Result := SessionDirectory + Id + '.json';
 end;
 
 { The number becomes the name of a file, so nothing else may be in it. }
@@ -100,7 +109,7 @@ var
   Search: TSearchRec;
   Dir: string;
 begin
-  Dir := BasePath('storage/sessions/');
+  Dir := SessionDirectory;
   if FindFirst(Dir + '*.json', 0, Search) = 0 then
     repeat
       if ValidId(ChangeFileExt(Search.Name, '')) and

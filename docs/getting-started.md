@@ -16,6 +16,7 @@ Notes/
   routes/                   라우트
   resources/views/          블레이드 템플릿
   public/                   그대로 내보내는 파일(CSS, 그림)
+  tests/                    테스트(tests/Unit, tests/Feature)
   storage/                  세션, 로그, 올라온 파일
 ```
 
