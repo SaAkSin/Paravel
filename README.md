@@ -94,7 +94,7 @@ tests/run.sh
 
 ## 릴리스 이력
 
-* 다음 버전
+* 0.2.1
     * 추가: 큐의 체인과 배치, 알림(메일, 데이터베이스, Slack)
     * 추가: 스트리밍 응답과 SSE, 웹소켓과 실시간 방송, Livewire의 `wire:stream`
     * 추가: AI 에이전트(GPT, Claude, Gemini, Grok), 도구, 대화, 임베딩
