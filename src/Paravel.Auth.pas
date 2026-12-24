@@ -57,6 +57,10 @@ type
     { For the page of the route password.confirm. The middleware does not ask again for
       three hours, or for the seconds of AUTH_PASSWORD_TIMEOUT. }
     class function ConfirmPassword(const Password: string): Boolean; static;
+    { The user with this value in a column, or nil }
+    class function FindBy(const Column: string; const Value: TData): TModel; static;
+    { Stores the hash of it. Cookies of Remember are worth nothing after it. }
+    class procedure ChangePassword(User: TModel; const Password: string); static;
     { Only for this request: nothing is written into the session. }
     class procedure SetUser(User: TModel); static;
   end;
@@ -410,6 +414,18 @@ begin
   Result := Check and Hash.Check(Password, User['password'].AsString);
   if Result then
     CurrentRequest.Session[ConfirmedName] := DateTimeToUnix(Now, False);
+end;
+
+class function Auth.FindBy(const Column: string; const Value: TData): TModel;
+begin
+  Result := FindUserBy([Column], [Value]);
+end;
+
+class procedure Auth.ChangePassword(User: TModel; const Password: string);
+begin
+  Store(User, 'password', Hash.Make(Password));
+  if User.Info.IndexOf('remember_token') >= 0 then
+    Store(User, 'remember_token', RandomToken(30));
 end;
 
 class procedure Auth.SetUser(User: TModel);

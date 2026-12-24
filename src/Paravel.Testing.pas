@@ -40,7 +40,7 @@ interface
 
 uses
   Paravel.Application, SysUtils, Classes, fpcunit, Paravel.Support, Paravel.Server,
-  Paravel.Model, Paravel.TestRunner;
+  Paravel.Model, Paravel.Queue, Paravel.Events, Paravel.TestRunner;
 
 type
   { For tests/Unit: Check, CheckEquals and so on, as in DUnit. Models and views live until
@@ -153,6 +153,22 @@ type
     procedure AssertDatabaseHas(const Table: string; const Values: array of TData);
     procedure AssertDatabaseMissing(const Table: string; const Values: array of TData);
     procedure AssertDatabaseCount(const Table: string; Count: Integer);
+
+    { Whether this user, or anybody, has logged in }
+    procedure AssertAuthenticated(User: TModel = nil);
+    procedure AssertGuest;
+
+    { Mails are never sent in tests. Address can be '' for anybody. }
+    procedure AssertMailSent(const Mailable: string; const Address: string = '');
+    procedure AssertNothingMailed;
+    { After Queue.Fake. Without it, tests do each job at once. }
+    procedure AssertPushed(JobClass: TJobClass; Count: Integer = -1);
+    procedure AssertNothingPushed;
+    { After Event.Fake }
+    procedure AssertDispatched(EventClass: TEventClass; Count: Integer = -1);
+    { After Http.Fake. Url can have * for any text. }
+    procedure AssertHttpSent(const Url: string; const Method: string = '');
+    procedure AssertNothingHttpSent;
   end;
 
 { Called by the unit with the tests, in its initialization }
@@ -164,7 +180,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
-  Paravel.Session;
+  Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -570,6 +586,12 @@ begin
   try
     inherited RunBare;
   finally
+    Mail.StopFaking;
+    Queue.StopFaking;
+    Event.StopFaking;
+    Http.StopFaking;
+    if Env('CACHE_STORE') = 'memory' then
+      Cache.Flush;
     OnRequestError := nil;
     Paravel.Application.Application.Quiet := False;
     DB.ReleaseTransaction;
@@ -893,6 +915,114 @@ begin
     Fail(Compared('The rows of ' + Table, IntToStr(Count), IntToStr(CountRows(Table, []))));
 end;
 
+procedure TFeatureTestCase.AssertAuthenticated(User: TModel);
+var
+  Session: TSession;
+begin
+  Session := TSession.Create(SessionId);
+  try
+    if not Session.Has('login_id') then
+      Fail('Nobody has logged in.')
+    else if (User <> nil) and not Session['login_id'].Equals(User.Key) then
+      Fail(Compared('Who has logged in', User.Key.AsString, Session['login_id'].AsString));
+  finally
+    Session.Free;
+  end;
+end;
+
+procedure TFeatureTestCase.AssertGuest;
+var
+  Session: TSession;
+begin
+  Session := TSession.Create(SessionId);
+  try
+    if Session.Has('login_id') then
+      Fail('Somebody has logged in: ' + Session['login_id'].AsString);
+  finally
+    Session.Free;
+  end;
+end;
+
+{ How many maps have this value }
+function CountOf(const List: TData; const Name, Value: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to List.Count - 1 do
+    if List.At(I)[Name].AsString = Value then
+      Inc(Result);
+end;
+
+procedure TFeatureTestCase.AssertMailSent(const Mailable, Address: string);
+var
+  I, J: Integer;
+  Item: TData;
+begin
+  for I := 0 to Mail.Sent.Count - 1 do
+  begin
+    Item := Mail.Sent.At(I);
+    if not SameText(Item['mailable'].AsString, Mailable) then Continue;
+    if Address = '' then Exit;
+    for J := 0 to Item['to'].Count - 1 do
+      if SameText(Item['to'].At(J).AsString, Address) then Exit;
+  end;
+  Fail(Format('There is no mail %s%s. The mails: %s', [Mailable, IfThen(Address <> '', ' to ' +
+    Address), ToJson(Mail.Sent)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingMailed;
+begin
+  if Mail.Sent.Count > 0 then
+    Fail('There are mails: ' + ToJson(Mail.Sent));
+end;
+
+procedure TFeatureTestCase.AssertPushed(JobClass: TJobClass; Count: Integer);
+var
+  Found: Integer;
+begin
+  Found := CountOf(Queue.Pushed, 'job', JobClass.ClassName);
+  if (Found = 0) and (Count < 0) or (Count >= 0) and (Found <> Count) then
+    Fail(Format('%s was pushed %d times. The jobs: %s', [JobClass.ClassName, Found,
+      ToJson(Queue.Pushed)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingPushed;
+begin
+  if Queue.Pushed.Count > 0 then
+    Fail('There are jobs: ' + ToJson(Queue.Pushed));
+end;
+
+procedure TFeatureTestCase.AssertDispatched(EventClass: TEventClass; Count: Integer);
+var
+  Found: Integer;
+begin
+  Found := CountOf(Event.Dispatched, 'event', EventClass.ClassName);
+  if (Found = 0) and (Count < 0) or (Count >= 0) and (Found <> Count) then
+    Fail(Format('%s was dispatched %d times. The events: %s', [EventClass.ClassName, Found,
+      ToJson(Event.Dispatched)]));
+end;
+
+procedure TFeatureTestCase.AssertHttpSent(const Url, Method: string);
+var
+  I: Integer;
+  Item: TData;
+begin
+  for I := 0 to Http.Recorded.Count - 1 do
+  begin
+    Item := Http.Recorded.At(I);
+    if MatchesPattern(Url, Item['url'].AsString) and ((Method = '') or
+      SameText(Method, Item['method'].AsString)) then Exit;
+  end;
+  Fail(Format('Nothing was sent to %s. The requests: %s', [Url, ToJson(Http.Recorded)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingHttpSent;
+begin
+  if Http.Recorded.Count > 0 then
+    Fail('There are requests: ' + ToJson(Http.Recorded));
+end;
+
 { The program }
 
 procedure RegisterTest(TestClass: fpcunit.TTestCaseClass);
@@ -925,6 +1055,11 @@ begin
   SetEnv('APP_ENV', 'testing');
   SetEnv('APP_DEBUG', 'false');
   SetEnv('APP_KEY', 'a key that only the tests of Paravel use');
+  { Slow hashes and real mails have no place in tests. }
+  SetEnv('BCRYPT_ROUNDS', '4');
+  SetEnv('CACHE_STORE', 'memory');
+  SetEnv('QUEUE_CONNECTION', 'sync');
+  SetEnv('MAIL_MAILER', 'array');
   LoadEnv(BasePath('.env.testing'));
   SessionPath := GetTempDir + 'paravel-tests-' + RandomToken(8);
   ForceDirectories(SessionPath);

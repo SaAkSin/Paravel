@@ -1143,9 +1143,16 @@ begin
     Result := Result or (TRoute(Routes[I]).FName = Name);
 end;
 
+{ Only of what follows the name of the server. A proxy in front of the program often calls it
+  by another name, or without https. }
 function SignatureOf(const Address: string): string;
+var
+  At: Integer;
 begin
-  Result := ToHex(HmacSha256(Address, AppKey));
+  At := Pos('://', Address);
+  if At > 0 then
+    At := PosEx('/', Address, At + 3);
+  Result := ToHex(HmacSha256(Copy(Address, Max(At, 1), MaxInt), AppKey));
 end;
 
 function SignedUrl(const Name: string; const Params: array of TData; Minutes: Integer): string;

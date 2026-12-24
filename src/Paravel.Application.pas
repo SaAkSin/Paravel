@@ -53,7 +53,7 @@ function HasOption(const Args: TStringArray; const Name: string): Boolean;
 procedure Say(const Text: string);
 { Finds the directory of the project: the one with resources/views or .env }
 procedure FindBase;
-{ Writes a line into storage/logs/paravel.log }
+{ The same as Logger.Write of Paravel.Logging }
 procedure Log(const Text: string; const Level: string = 'info');
 
 var
@@ -66,7 +66,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
   Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
-  Paravel.Crypto, Paravel.Cors;
+  Paravel.Crypto, Paravel.Cors, Paravel.Logging;
 
 type
   TNamedCommand = record
@@ -93,7 +93,7 @@ const
 var
   Commands: array of TNamedCommand;
   RouteLists: array of TProcedure;
-  OutputLock, LogLock, TraceLock: TRTLCriticalSection;
+  OutputLock, TraceLock: TRTLCriticalSection;
   RoutesReady: Boolean = False;
 
 threadvar
@@ -139,28 +139,8 @@ begin
 end;
 
 procedure Log(const Text, Level: string);
-var
-  Line, Name: string;
-  Handle: THandle;
 begin
-  Line := '[' + DateTimeText(Now) + '] ' + Level + ': ' + Text + LineEnding;
-  Name := BasePath('storage/logs/paravel.log');
-  EnterCriticalSection(LogLock);
-  try
-    ForceDirectories(ExtractFileDir(Name));
-    if FileExists(Name) then
-      Handle := FileOpen(Name, fmOpenWrite or fmShareDenyNone)
-    else
-      Handle := FileCreate(Name);
-    if Handle <> THandle(-1) then
-    begin
-      FileSeek(Handle, 0, fsFromEnd);
-      FileWrite(Handle, Line[1], Length(Line));
-      FileClose(Handle);
-    end;
-  finally
-    LeaveCriticalSection(LogLock);
-  end;
+  Logger.Write(Level, Text);
 end;
 
 procedure RememberStatement(const Sql: string; Milliseconds: Integer);
@@ -486,6 +466,7 @@ begin
       DB.Disconnect;
     end;
     ClearRequestShare;
+    Logger.ClearShared;
     SetCurrentRequest(nil);
     Statements := nil;
     Scope.Free;
@@ -915,7 +896,6 @@ end;
 
 initialization
   InitCriticalSection(OutputLock);
-  InitCriticalSection(LogLock);
   InitCriticalSection(TraceLock);
   SetTextCodePage(Output, CP_UTF8);
   Application := TWebApplication.Create;

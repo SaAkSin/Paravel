@@ -219,6 +219,9 @@ var
 
 { /posts -> http://localhost:8000/posts }
 function FullAddress(const Path: string): string;
+{ The same address on the server of APP_URL, when .env has that. A request can claim to be for
+  any server, so links in mails must not take the name from there. }
+function MailAddress(const Url: string): string;
 { a=1&b[]=2&c[d]=3 }
 function ParseForm(const Text: string): TData;
 function ContentTypeOf(const FileName: string): string;
@@ -1340,6 +1343,18 @@ begin
     Result := Result + Path
   else if Path <> '' then
     Result := Result + '/' + Path;
+end;
+
+function MailAddress(const Url: string): string;
+var
+  At: Integer;
+begin
+  Result := FullAddress(Url);
+  if Env('APP_URL') = '' then Exit;
+  At := PosEx('/', Result, Pos('://', Result) + 3);
+  if At = 0 then
+    At := Length(Result) + 1;
+  Result := ExcludeTrailingPathDelimiter(Env('APP_URL')) + Copy(Result, At, MaxInt);
 end;
 
 function AddressWith(const Name, Value: string): string;

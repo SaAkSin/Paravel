@@ -2,7 +2,7 @@
 program ParavelTests;
 
 uses
-  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
+  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests, ServiceTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -505,6 +505,13 @@ begin
   Run('vite', TestVite);
   Run('crypto', TestCrypto);
   Run('auth', TestAuth);
+  Run('cache', TestCache);
+  Run('log', TestLog);
+  Run('http', TestHttp);
+  Run('queue', TestQueue);
+  Run('mail', TestMail);
+  Run('schedule', TestSchedule);
+  Run('accounts', TestAccounts);
   { Last, because it needs a database of its own }
   Run('testing', TestTesting);
   WriteLn(Checks, ' checks, ', Failures, ' failed');
