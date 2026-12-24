@@ -1532,6 +1532,9 @@ begin
     Text := Text + 'id: ' + Id + #10;
   if Data.Kind in [dkList, dkMap, dkObject] then
     Text := Text + 'data: ' + ToJson(Data) + #10
+  else if Data.AsString = '' then
+    { Without any line for the data, the browser would not call anybody. }
+    Text := Text + 'data:'#10
   else
     { A line break would end the field, and the browser puts it back between two of them. }
     for Line in SplitText(StringReplace(StringReplace(Data.AsString, #13#10, #10, [rfReplaceAll]),

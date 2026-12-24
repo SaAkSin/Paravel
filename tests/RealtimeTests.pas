@@ -136,6 +136,7 @@ end;
 procedure Tell(Output: TOutput);
 begin
   Output.Event('one'#10'two', 'news', '7');
+  Output.Event('', 'empty');
   Output.Event(Pairs(['a', 1]));
   { Until the browser goes }
   while Output.Wait(20) do
@@ -301,6 +302,7 @@ begin
     SendText(Socket, 'GET /stream/tell HTTP/1.1'#13#10'Host: a'#13#10#13#10);
     Text := ReadTo(Socket, '{"a":1}'#10#10);
     CheckHas('event: news'#10'id: 7'#10'data: one'#10'data: two'#10#10, Text, 'an event');
+    CheckHas('event: empty'#10'data:'#10#10, Text, 'an event without data');
     CheckHas('Content-Type: text/event-stream', Text, 'its type');
     SendText(Second, 'GET /quick HTTP/1.1'#13#10'Host: a'#13#10#13#10);
     CheckHas('quick', ReadTo(Second, 'quick'), 'another request meanwhile');
