@@ -12,6 +12,7 @@
 | [CSS와 JavaScript](assets.md) | `public`의 파일, Vite, 캐시 |
 | [데이터베이스](database.md) | 접속, 마이그레이션, 시더, SQL, 트랜잭션 |
 | [모델](models.md) | 열, 쿼리, 관계, 소프트 삭제, 페이지 나누기 |
+| [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인 |
 | [설정, 명령, 배포](configuration.md) | `.env`, 명령, 서버에 올리기 |
 | [소스 구성과 시험](development.md) | 유닛이 하는 일, 자동 시험 |
 

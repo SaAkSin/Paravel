@@ -202,6 +202,10 @@ begin
     Preloads := '';
     Styles := '';
     Scripts := '';
+    { Tests look at the pages, and do not need what Vite makes. }
+    if (Env('APP_ENV') = 'testing') and
+      not FileExists(BasePath('public/' + BuildDir + '/manifest.json')) then
+      Exit('');
     Manifest := LoadManifest(BuildDir);
     for I := 0 to Names.Count - 1 do
       AddChunk(Names[I], True);

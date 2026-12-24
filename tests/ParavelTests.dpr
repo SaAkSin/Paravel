@@ -2,7 +2,7 @@
 program ParavelTests;
 
 uses
-  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, Paravel.Support,
+  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, Paravel.Support,
   Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -405,7 +405,10 @@ begin
   Site := BasePath;
   DeleteFile(Site + 'public/hot');
   DeleteFile(Site + 'public/build/manifest.json');
+  CheckEquals('', Render(Page), 'tests need no Vite');
+  SetEnv('APP_ENV', 'local');
   CheckHas('npm run build', ErrorOf(Page), 'nothing is built yet');
+  SetEnv('APP_ENV', 'testing');
   SaveText(Site + 'public/build/manifest.json', Manifest);
   Text := Render(Page);
   CheckEquals(
@@ -500,6 +503,8 @@ begin
   Run('requests', TestRequests);
   Run('livewire', TestLivewire);
   Run('vite', TestVite);
+  { Last, because it needs a database of its own }
+  Run('testing', TestTesting);
   WriteLn(Checks, ' checks, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);

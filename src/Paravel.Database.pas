@@ -85,6 +85,10 @@ type
     class function Transaction: ITransaction; static;
     { Undoes what a request has left open }
     class procedure RollbackAll; static;
+    { For tests: begins a transaction around all requests until ReleaseTransaction, which
+      undoes everything. RollbackAll leaves it alone. }
+    class procedure HoldTransaction; static;
+    class procedure ReleaseTransaction; static;
   end;
 
   TBlueprint = class;
@@ -302,6 +306,8 @@ type
   end;
 
 threadvar
+  { The transactions that belong to a test, and not to a request }
+  HeldLevel: Integer;
   ThreadConnection: TConnection;
   ThreadBlueprint: TBlueprint;
 
@@ -979,6 +985,7 @@ end;
 
 class procedure DB.Disconnect;
 begin
+  HeldLevel := 0;
   FreeAndNil(ThreadConnection);
 end;
 
@@ -1014,14 +1021,26 @@ end;
 
 class procedure DB.RollbackAll;
 begin
-  if (ThreadConnection = nil) or (ThreadConnection.Level = 0) then Exit;
+  if (ThreadConnection = nil) or (ThreadConnection.Level <= HeldLevel) then Exit;
   try
-    while ThreadConnection.Level > 0 do
+    while ThreadConnection.Level > HeldLevel do
       ThreadConnection.Rollback;
   except
     { Without a clean end, the connection is not used again. }
     Disconnect;
   end;
+end;
+
+class procedure DB.HoldTransaction;
+begin
+  Connection.BeginTransaction;
+  HeldLevel := Connection.Level;
+end;
+
+class procedure DB.ReleaseTransaction;
+begin
+  HeldLevel := 0;
+  RollbackAll;
 end;
 
 { TColumn }
