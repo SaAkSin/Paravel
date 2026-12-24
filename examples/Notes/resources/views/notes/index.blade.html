@@ -1,0 +1,16 @@
+@extends('layouts.app')
+
+@section('content')
+  <h1>Notes</h1>
+  <form method="post" action="{{ route('notes.store') }}">
+    @csrf
+    <input name="body" value="{{ old('body') }}">
+    <button>Add</button>
+    @error('body')<p>{{ $message }}</p>@enderror
+  </form>
+  <ul>
+    @foreach ($notes as $note)
+      <li>{{ $note->body }}</li>
+    @endforeach
+  </ul>
+@endsection
