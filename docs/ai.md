@@ -146,8 +146,10 @@ Answer := TCoach.Create.ContinueWith(Answer.ConversationId, User).Prompt('아까
 
 ```pascal
 Vectors := Ai.Embed(['빨간 자전거', '파란 자동차']);
-Near := Ai.Similarity(Vectors.At(0), Ai.Embed('탈것'));
+Near := Ai.Similarity(Vectors.At(0), Ai.Embed('이동할 때 타는 물건을 찾습니다'));
 ```
+
+점수 하나로 판단하지 말고 여러 글의 점수를 비교해 높은 것부터 고르세요. 낱말 하나보다 문장으로 물어야 잘 찾습니다.
 
 ## 설정
 
