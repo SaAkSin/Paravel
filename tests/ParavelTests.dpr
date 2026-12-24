@@ -3,7 +3,7 @@ program ParavelTests;
 
 uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
-  ServiceTests, ModelTests, ValidationTests, ApiTests, OperationTests,
+  ServiceTests, ModelTests, ValidationTests, ApiTests, OperationTests, MessageTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -536,6 +536,9 @@ begin
   Run('limits', TestLimits);
   Run('sessions', TestSessions);
   Run('maintenance', TestMaintenance);
+  Run('chains', TestChains);
+  Run('batches', TestBatches);
+  Run('notifications', TestNotifications);
   { Last, because it needs a database of its own }
   if Driver = '' then
     Run('testing', TestTesting);

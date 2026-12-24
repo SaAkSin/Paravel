@@ -67,7 +67,7 @@ begin
   Check(RateLimiter.AvailableIn('a') in [98..100], Name + ': the first one starts the time');
   Check(RateLimiter.TooMany('a', 2) and not RateLimiter.TooMany('a', 3), Name + ': too many');
   CheckEquals(1, RateLimiter.Remaining('a', 3), Name + ': how many are left');
-  CheckEquals(0, RateLimiter.Attempts('b'), Name + ': another key');
+  CheckEquals(0, RateLimiter.Attempts('A'), Name + ': another key');
   RateLimiter.Clear('a');
   CheckEquals(0, RateLimiter.Attempts('a'), Name + ': cleared');
   RateLimiter.Hit('short', 1);
@@ -85,7 +85,7 @@ begin
   Check(not Cache.Has('throttle:short'), 'not in the files');
   SetEnv('CACHE_STORE', 'database');
   TestCounts('database');
-  Check(Cache.Has('throttle:short'), 'in the table');
+  CheckEquals(1, Table('cache').Where('key', 'like', '%throttle:%').Count, 'in the table');
   { One route with two limits }
   Ask('/limited?who=kim');
   CheckEquals(200, Status, 'the first');

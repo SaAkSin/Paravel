@@ -848,14 +848,21 @@ end;
 
 { For Paravel.RateLimiter }
 
-function CountShared(const Store, Key: string; Amount, Seconds: Integer; out Left: Integer): Integer;
+{ MySQL takes a and A for the same key, and a key can be long. The hash is always exact. }
+function ExactKey(const Key: string): string;
+begin
+  Result := 'throttle:' + ToHex(Sha256(Key));
+end;
+
+function CountShared(const Store, Name: string; Amount, Seconds: Integer; out Left: Integer): Integer;
 var
   Place: TCacheStore;
-  Text: string;
+  Text, Key: string;
   Expires: Int64;
   I: Integer;
 begin
   Place := FindStore(Store);
+  Key := ExactKey(Name);
   Result := 0;
   { Again when another server has counted in the meantime. In a transaction, the database may
     show the old number for ever, so there is an end to it. }
@@ -878,7 +885,7 @@ end;
 
 procedure ClearShared(const Store, Key: string);
 begin
-  FindStore(Store).Delete(Key);
+  FindStore(Store).Delete(ExactKey(Key));
 end;
 
 class procedure Cache.CreateTables;

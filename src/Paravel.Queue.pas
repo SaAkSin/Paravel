@@ -27,6 +27,18 @@
                queue:work does the jobs, in a program of its own.
     null       never
 
+  Jobs one after the other, where the next one starts when the one before it is done:
+
+    Queue.Chain([Download, Resize, Publish]);
+
+  Many jobs whose end somebody waits for. The table is made with Queue.CreateBatchTable:
+
+    Batch := Queue.Batch(Jobs).Named('Import').OnSuccess(TellUser).Dispatch;
+    Queue.FindBatch(Batch.Id).Progress     // 0 to 100
+
+  What comes at the end is a job as well, because it may run in another program. Its Batch says
+  how it went, and its Cause is the error.
+
   A job that fails is tried again, as often as Tries says. After that it is in the table
   failed_jobs, and queue:retry gives it another chance. }
 unit Paravel.Queue;
@@ -39,13 +51,62 @@ uses
   SysUtils, Paravel.Support, Paravel.Database;
 
 type
+  TJob = class;
+  TJobs = array of TJob;
+
+  { Jobs that belong together. The numbers are those of the moment when it was read. }
+  TBatch = class(TDataObject)
+  private
+    FId, FName: string;
+    FTotal, FPending, FFailed: Integer;
+    FCreated, FCancelled, FFinished: TData;
+  public
+    { Reads the numbers again }
+    procedure Refresh;
+    { More jobs, for a job that finds out what there is to do }
+    procedure Add(const Jobs: array of TJob);
+    { The jobs that wait still run, so they have to look at Batch.IsCancelled. }
+    procedure Cancel;
+    { In percent }
+    function Progress: Integer;
+    { Done or failed }
+    function Processed: Integer;
+    { All jobs have run, though some may have failed }
+    function IsFinished: Boolean;
+    function IsCancelled: Boolean;
+    function ToData: TData; override;
+    function GetMember(const Name: string; out Value: TData): Boolean; override;
+    property Id: string read FId;
+    property Name: string read FName;
+    property Total: Integer read FTotal;
+    { Those that have not succeeded, also the failed ones }
+    property Pending: Integer read FPending;
+    property Failed: Integer read FFailed;
+  end;
+
+  { What Queue.Batch returns, up to Dispatch }
+  IBatchPlan = interface
+    function Named(const Name: string): IBatchPlan;
+    function OnQueue(const QueueName: string): IBatchPlan;
+    function OnConnection(const Connection: string): IBatchPlan;
+    { When all jobs have succeeded }
+    function OnSuccess(Job: TJob): IBatchPlan;
+    { When the first one fails }
+    function OnFailure(Job: TJob): IBatchPlan;
+    { When all have run, however they ended }
+    function OnFinish(Job: TJob): IBatchPlan;
+    { Without it, the first job that fails cancels the batch. }
+    function AllowFailures: IBatchPlan;
+    function Dispatch: TBatch;
+  end;
+
   {$M+}
   TJob = class(TDataObject)
   private
     FQueueName, FConnection: string;
     FDelay, FAttempts, FReleaseDelay: Integer;
     FReleaseWanted, FFailWanted: Boolean;
-    FFailText: string;
+    FFailText, FCause, FBatchId: string;
   public
     constructor Create; override;
     procedure Handle; virtual; abstract;
@@ -66,6 +127,11 @@ type
     procedure Fail(const Text: string);
     { Which attempt this is, from 1 }
     property Attempts: Integer read FAttempts;
+    { The batch that it belongs to, or whose end it is for. nil without one. It is read each
+      time, so keep it in a variable. }
+    function Batch: TBatch;
+    { For the job that comes when another one has failed: the error }
+    property Cause: string read FCause;
     { '' takes the one from Queue.Route, or default }
     property QueueName: string read FQueueName write FQueueName;
     property Connection: string read FConnection write FConnection;
@@ -83,6 +149,13 @@ type
     class procedure Later(Seconds: Integer; Job: TJob); static;
     { At once, whatever .env says }
     class procedure PushSync(Job: TJob); static;
+    { One after the other. When one fails for good, those after it are left out, and OnFailure is
+      done. UniqueId does not matter here. }
+    class procedure Chain(const Jobs: array of TJob; OnFailure: TJob = nil); static;
+    { Many at the same time. UniqueId does not matter here. }
+    class function Batch(const Jobs: array of TJob): IBatchPlan; static;
+    { nil when there is none }
+    class function FindBatch(const Id: string): TBatch; static;
     { Where all jobs of a class go, so that not each Push has to say it }
     class procedure Route(JobClass: TJobClass; const QueueName: string;
       const Connection: string = ''); static;
@@ -91,9 +164,13 @@ type
     { The tables jobs and failed_jobs, for a migration }
     class procedure CreateTables; static;
     class procedure DropTables; static;
+    { The table job_batches }
+    class procedure CreateBatchTable; static;
+    class procedure DropBatchTable; static;
     { For tests: jobs are written down and not done. }
     class procedure Fake; static;
-    { Maps with job, queue, delay and data }
+    { Maps with job, queue, delay and data. The first job of a chain has chain, a list of the
+      names after it. A job of a batch has batch, the name of the batch. }
     class function Pushed: TData; static;
     class procedure StopFaking; static;
   end;
@@ -332,22 +409,27 @@ begin
     'its unit makes it known.', [Name, Name]);
 end;
 
-function PackJob(Job: TJob): string;
-var
-  Data: TData;
+{ What is stored for a job. Besides these, there can be
+
+    chain       a list of planned jobs that come after it, and chain_failure, one for an error
+    batch       the number of the batch whose job it is
+    of_batch    the same for a job that comes at the end of a batch
+    cause       the error that it is about }
+function PackJob(Job: TJob): TData;
 begin
   FindJobClass(Job.ClassName);
-  Data := TData.Map;
-  Data['uuid'] := RandomToken(16);
-  Data['job'] := Job.ClassName;
-  Data['data'] := PackObject(Job);
-  Result := ToJson(Data);
+  Result := TData.Map;
+  Result['uuid'] := RandomToken(16);
+  Result['job'] := Job.ClassName;
+  Result['data'] := PackObject(Job);
 end;
 
 { Without the properties, so that Failed can be called when a model is gone }
-function EmptyJob(const Payload: string): TJob;
+function EmptyJob(const Payload: TData): TJob;
 begin
-  Result := FindJobClass(ParseJson(Payload)['job'].AsString).Create;
+  Result := FindJobClass(Payload['job'].AsString).Create;
+  Result.FCause := Payload['cause'].AsString;
+  Result.FBatchId := Payload['batch'].AsString + Payload['of_batch'].AsString;
 end;
 
 procedure RunJob(Job: TJob);
@@ -395,25 +477,20 @@ begin
     Connection := Env('QUEUE_CONNECTION', 'sync');
 end;
 
-class procedure Queue.PushSync(Job: TJob);
+{ A job that is ready to go into its queue, now or after another one }
+function PlanJob(Job: TJob): TData;
 var
-  Copy: TJob;
-  Payload: string;
+  Name, Connection: string;
 begin
-  { The way through the text finds what was not published, before it matters elsewhere. }
-  Payload := PackJob(Job);
-  Copy := EmptyJob(Payload);
-  UnpackObject(Copy, ParseJson(Payload)['data']);
-  try
-    RunJob(Copy);
-  except
-    on E: Exception do
-    begin
-      TellFailed(Copy, ErrorText(E));
-      raise;
-    end;
-  end;
+  FindRoute(Job, Name, Connection);
+  Result := TData.Map;
+  Result['queue'] := Name;
+  Result['connection'] := Connection;
+  Result['delay'] := Job.Delay;
+  Result['payload'] := PackJob(Job);
 end;
+
+procedure RunNow(const Payload: string); forward;
 
 procedure InsertJob(const QueueName, Payload, UniqueKey: string; Delay: Integer);
 var
@@ -440,35 +517,504 @@ begin
   end;
 end;
 
-class procedure Queue.Push(Job: TJob);
+{ Puts a planned job into the table, if that is where it goes }
+procedure StorePlan(const Plan: TData; const UniqueKey: string = '');
 var
-  Name, Connection, UniqueKey: string;
-  Data: TData;
+  Connection: string;
 begin
-  FindRoute(Job, Name, Connection);
-  if Faking then
-  begin
-    Data := TData.Map;
-    Data['job'] := Job.ClassName;
-    Data['queue'] := Name;
-    Data['delay'] := Job.Delay;
-    Data['data'] := PackObject(Job);
-    SetLength(FakePushed, Length(FakePushed) + 1);
-    FakePushed[High(FakePushed)] := ToJson(Data);
-    Exit;
-  end;
-  if Connection = 'sync' then
-    PushSync(Job)
-  else if Connection = 'database' then
-  begin
-    UniqueKey := '';
-    if Job.UniqueId <> '' then
-      UniqueKey := Job.ClassName + ':' + Job.UniqueId;
-    InsertJob(Name, PackJob(Job), UniqueKey, Job.Delay);
-  end
-  else if Connection <> 'null' then
+  Connection := Plan['connection'].AsString;
+  if Connection = 'database' then
+    InsertJob(Plan['queue'].AsString, ToJson(Plan['payload']), UniqueKey, Plan['delay'].AsInteger)
+  else if (Connection <> 'sync') and (Connection <> 'null') then
     raise EParavel.CreateFmt('There is no queue connection "%s". It can be sync, database or null.',
       [Connection]);
+end;
+
+{ Does a planned job, if it is for now. This is apart from StorePlan, because the jobs must not
+  run in the transaction that stores the others. }
+procedure RunPlan(const Plan: TData);
+begin
+  if Plan['connection'].AsString = 'sync' then
+    RunNow(ToJson(Plan['payload']));
+end;
+
+procedure RememberPlan(const Plan: TData);
+var
+  Data, Names: TData;
+  I: Integer;
+begin
+  Data := TData.Map;
+  Data['job'] := Plan['payload']['job'];
+  Data['queue'] := Plan['queue'];
+  Data['delay'] := Plan['delay'];
+  Data['data'] := Plan['payload']['data'];
+  if Plan['payload'].Has('chain') then
+  begin
+    Names := TData.List;
+    for I := 0 to Plan['payload']['chain'].Count - 1 do
+      Names.Add(Plan['payload']['chain'].At(I)['payload']['job']);
+    Data['chain'] := Names;
+  end;
+  if Plan.Has('batch') then
+    Data['batch'] := Plan['batch'];
+  SetLength(FakePushed, Length(FakePushed) + 1);
+  FakePushed[High(FakePushed)] := ToJson(Data);
+end;
+
+class procedure Queue.Push(Job: TJob);
+var
+  Plan: TData;
+  UniqueKey: string;
+begin
+  Plan := PlanJob(Job);
+  if Faking then
+  begin
+    RememberPlan(Plan);
+    Exit;
+  end;
+  UniqueKey := '';
+  if Job.UniqueId <> '' then
+    UniqueKey := Job.ClassName + ':' + Job.UniqueId;
+  StorePlan(Plan, UniqueKey);
+  RunPlan(Plan);
+end;
+
+class procedure Queue.PushSync(Job: TJob);
+begin
+  RunNow(ToJson(PackJob(Job)));
+end;
+
+{ Chains }
+
+class procedure Queue.Chain(const Jobs: array of TJob; OnFailure: TJob);
+var
+  Plan, Rest: TData;
+  I: Integer;
+begin
+  if Length(Jobs) = 0 then Exit;
+  Plan := PlanJob(Jobs[0]);
+  Rest := TData.List;
+  for I := 1 to High(Jobs) do
+    Rest.Add(PlanJob(Jobs[I]));
+  Plan['payload']['chain'] := Rest;
+  if OnFailure <> nil then
+    Plan['payload']['chain_failure'] := PlanJob(OnFailure);
+  if Faking then
+  begin
+    RememberPlan(Plan);
+    Exit;
+  end;
+  StorePlan(Plan);
+  RunPlan(Plan);
+end;
+
+{ The next job of the chain takes the rest of it along. }
+procedure AddNext(const Payload: TData; var Plans: TDataArray);
+var
+  Plan, Rest: TData;
+  I: Integer;
+begin
+  if not Payload.Has('chain') or (Payload['chain'].Count = 0) then Exit;
+  Plan := Payload['chain'].At(0);
+  Rest := TData.List;
+  for I := 1 to Payload['chain'].Count - 1 do
+    Rest.Add(Payload['chain'].At(I));
+  Plan['payload']['chain'] := Rest;
+  if Payload.Has('chain_failure') then
+    Plan['payload']['chain_failure'] := Payload['chain_failure'];
+  Plans := Concat(Plans, [Plan]);
+end;
+
+{ Batches }
+
+type
+  TBatchPlan = class(TInterfacedObject, IBatchPlan)
+  private
+    { Copies, because the jobs may be gone before Dispatch }
+    FJobs: TDataArray;
+    FName, FQueueName, FConnection: string;
+    FOptions: TData;
+  public
+    constructor Create(const Jobs: array of TJob);
+    function Named(const Name: string): IBatchPlan;
+    function OnQueue(const QueueName: string): IBatchPlan;
+    function OnConnection(const Connection: string): IBatchPlan;
+    function OnSuccess(Job: TJob): IBatchPlan;
+    function OnFailure(Job: TJob): IBatchPlan;
+    function OnFinish(Job: TJob): IBatchPlan;
+    function AllowFailures: IBatchPlan;
+    function Dispatch: TBatch; reintroduce;
+  end;
+
+function PlanJobs(const Jobs: array of TJob): TDataArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Jobs));
+  for I := 0 to High(Jobs) do
+    Result[I] := PlanJob(Jobs[I]);
+end;
+
+procedure RunPlans(const Plans: TDataArray);
+var
+  Plan: TData;
+begin
+  for Plan in Plans do
+    RunPlan(Plan);
+end;
+
+{ One job of a batch must not keep the others from running. Its error is counted, and is in the
+  log. }
+procedure RunBatchPlans(const Plans: TDataArray);
+var
+  Plan: TData;
+begin
+  for Plan in Plans do
+    try
+      RunPlan(Plan);
+    except
+      on E: Exception do
+        Logger.Error(Plan['payload']['job'].AsString + ' failed. ' + ErrorText(E));
+    end;
+end;
+
+procedure StoreBatchPlans(const Plans: TDataArray; const Id: string);
+var
+  Plan: TData;
+begin
+  for Plan in Plans do
+  begin
+    Plan['payload']['batch'] := Id;
+    StorePlan(Plan);
+  end;
+end;
+
+constructor TBatchPlan.Create(const Jobs: array of TJob);
+begin
+  inherited Create;
+  FJobs := PlanJobs(Jobs);
+  FOptions := TData.Map;
+end;
+
+function TBatchPlan.Named(const Name: string): IBatchPlan;
+begin
+  FName := Name;
+  Result := Self;
+end;
+
+function TBatchPlan.OnQueue(const QueueName: string): IBatchPlan;
+begin
+  FQueueName := QueueName;
+  Result := Self;
+end;
+
+function TBatchPlan.OnConnection(const Connection: string): IBatchPlan;
+begin
+  FConnection := Connection;
+  Result := Self;
+end;
+
+function TBatchPlan.OnSuccess(Job: TJob): IBatchPlan;
+begin
+  FOptions['success'] := PlanJob(Job);
+  Result := Self;
+end;
+
+function TBatchPlan.OnFailure(Job: TJob): IBatchPlan;
+begin
+  FOptions['failure'] := PlanJob(Job);
+  Result := Self;
+end;
+
+function TBatchPlan.OnFinish(Job: TJob): IBatchPlan;
+begin
+  FOptions['finish'] := PlanJob(Job);
+  Result := Self;
+end;
+
+function TBatchPlan.AllowFailures: IBatchPlan;
+begin
+  FOptions['allow_failures'] := True;
+  Result := Self;
+end;
+
+{ What comes at the end of a batch }
+procedure AddEnding(const Id: string; const Options: TData; const Name, Cause: string;
+  var Plans: TDataArray);
+begin
+  if not Options.Has(Name) then Exit;
+  Options[Name]['payload']['of_batch'] := Id;
+  if Cause <> '' then
+    Options[Name]['payload']['cause'] := Cause;
+  Plans := Concat(Plans, [Options[Name]]);
+end;
+
+function TBatchPlan.Dispatch: TBatch;
+var
+  Transaction: ITransaction;
+  Plan: TData;
+  Id: string;
+  Finished: TData;
+  Ending: TDataArray;
+begin
+  for Plan in FJobs do
+  begin
+    if FQueueName <> '' then
+      Plan['queue'] := FQueueName;
+    if FConnection <> '' then
+      Plan['connection'] := FConnection;
+    if Plan['connection'].AsString = 'null' then
+      raise EParavel.Create('A batch would never end with the queue connection null.');
+  end;
+  Id := RandomToken(16);
+  if Faking then
+  begin
+    for Plan in FJobs do
+    begin
+      Plan['batch'] := FName;
+      RememberPlan(Plan);
+    end;
+    Result := TBatch.Create;
+    Result.FId := Id;
+    Result.FName := FName;
+    Result.FTotal := Length(FJobs);
+    Result.FPending := Result.FTotal;
+    Exit;
+  end;
+  Finished := TData.Null;
+  Ending := nil;
+  if FJobs = nil then
+  begin
+    { Nothing to do is also a success. }
+    Finished := UnixNow;
+    AddEnding(Id, FOptions, 'success', '', Ending);
+    AddEnding(Id, FOptions, 'finish', '', Ending);
+  end;
+  Transaction := DB.Transaction;
+  DB.Statement('insert into `job_batches` (`id`, `name`, `total_jobs`, `pending_jobs`, ' +
+    '`failed_jobs`, `options`, `created_at`, `finished_at`) values (?, ?, ?, ?, 0, ?, ?, ?)',
+    [Id, FName, Length(FJobs), Length(FJobs), ToJson(FOptions), UnixNow, Finished]);
+  StoreBatchPlans(FJobs, Id);
+  for Plan in Ending do
+    StorePlan(Plan);
+  Transaction.Commit;
+  RunBatchPlans(FJobs);
+  RunPlans(Ending);
+  Result := Queue.FindBatch(Id);
+end;
+
+{ Counts a job of a batch that has ended, and finds what comes now. This has to be in a
+  transaction: the row stays locked from the update on, so exactly one job is the last one. }
+procedure CountInBatch(const Id, Error: string; var Plans: TDataArray);
+var
+  Rows: TDataArray;
+  Row, Options: TData;
+begin
+  if Error = '' then
+    DB.Statement('update `job_batches` set `pending_jobs` = `pending_jobs` - 1 where `id` = ?', [Id])
+  else
+    DB.Statement('update `job_batches` set `failed_jobs` = `failed_jobs` + 1 where `id` = ?', [Id]);
+  Rows := DB.Select('select * from `job_batches` where `id` = ?', [Id]);
+  { Somebody has deleted it. }
+  if Rows = nil then Exit;
+  Row := Rows[0];
+  Options := ParseJson(Row['options'].AsString);
+  if Error <> '' then
+  begin
+    if not Options['allow_failures'].AsBoolean then
+      DB.Statement('update `job_batches` set `cancelled_at` = ? where `id` = ? and ' +
+        '`cancelled_at` is null', [UnixNow, Id]);
+    if Row['failed_jobs'].AsInteger = 1 then
+      AddEnding(Id, Options, 'failure', Error, Plans);
+  end
+  else if Row['pending_jobs'].AsInteger = 0 then
+    AddEnding(Id, Options, 'success', '', Plans);
+  { Not again after queue:retry }
+  if (Row['pending_jobs'].AsInteger = Row['failed_jobs'].AsInteger) and
+    Row['finished_at'].IsNull then
+  begin
+    DB.Statement('update `job_batches` set `finished_at` = ? where `id` = ?', [UnixNow, Id]);
+    AddEnding(Id, Options, 'finish', '', Plans);
+  end;
+end;
+
+{ Stores what comes after a job that has ended for good, and returns what RunPlans has to do
+  after the transaction. Error is '' when it was done. }
+function StoreFollowing(const Payload: TData; const Error: string): TDataArray;
+var
+  Plan: TData;
+begin
+  Result := nil;
+  if Error = '' then
+    AddNext(Payload, Result)
+  else if Payload.Has('chain_failure') then
+  begin
+    Plan := Payload['chain_failure'];
+    Plan['payload']['cause'] := Error;
+    Result := Concat(Result, [Plan]);
+  end;
+  if Payload.Has('batch') then
+    CountInBatch(Payload['batch'].AsString, Error, Result);
+  for Plan in Result do
+    StorePlan(Plan);
+end;
+
+procedure Follow(const Payload: TData; const Error: string);
+var
+  Transaction: ITransaction;
+  Plans: TDataArray;
+begin
+  { Most jobs need no database for this. }
+  if not Payload.Has('chain') and not Payload.Has('batch') then Exit;
+  if Payload.Has('batch') then
+    Transaction := DB.Transaction;
+  Plans := StoreFollowing(Payload, Error);
+  if Transaction <> nil then
+    Transaction.Commit;
+  RunPlans(Plans);
+end;
+
+{ The way through the text finds what was not published, before it matters elsewhere. }
+procedure RunNow(const Payload: string);
+var
+  Data: TData;
+  Job: TJob;
+begin
+  Data := ParseJson(Payload);
+  Job := EmptyJob(Data);
+  try
+    UnpackObject(Job, Data['data']);
+    RunJob(Job);
+  except
+    on E: Exception do
+    begin
+      TellFailed(Job, ErrorText(E));
+      Follow(Data, ErrorText(E));
+      raise;
+    end;
+  end;
+  Follow(Data, '');
+end;
+
+class function Queue.Batch(const Jobs: array of TJob): IBatchPlan;
+begin
+  Result := TBatchPlan.Create(Jobs);
+end;
+
+procedure ReadBatch(Batch: TBatch; const Row: TData);
+begin
+  Batch.FId := Row['id'].AsString;
+  Batch.FName := Row['name'].AsString;
+  Batch.FTotal := Row['total_jobs'].AsInteger;
+  Batch.FPending := Row['pending_jobs'].AsInteger;
+  Batch.FFailed := Row['failed_jobs'].AsInteger;
+  Batch.FCreated := Row['created_at'];
+  Batch.FCancelled := Row['cancelled_at'];
+  Batch.FFinished := Row['finished_at'];
+end;
+
+class function Queue.FindBatch(const Id: string): TBatch;
+var
+  Rows: TDataArray;
+begin
+  Rows := DB.Select('select * from `job_batches` where `id` = ?', [Id]);
+  if Rows = nil then Exit(nil);
+  Result := TBatch.Create;
+  ReadBatch(Result, Rows[0]);
+end;
+
+procedure TBatch.Refresh;
+var
+  Rows: TDataArray;
+begin
+  Rows := DB.Select('select * from `job_batches` where `id` = ?', [FId]);
+  if Rows <> nil then
+    ReadBatch(Self, Rows[0]);
+end;
+
+procedure TBatch.Add(const Jobs: array of TJob);
+var
+  Plans: TDataArray;
+  Transaction: ITransaction;
+begin
+  Plans := PlanJobs(Jobs);
+  Transaction := DB.Transaction;
+  DB.Statement('update `job_batches` set `total_jobs` = `total_jobs` + ?, `pending_jobs` = ' +
+    '`pending_jobs` + ?, `finished_at` = null where `id` = ?', [Length(Plans), Length(Plans), FId]);
+  StoreBatchPlans(Plans, FId);
+  Transaction.Commit;
+  RunBatchPlans(Plans);
+  Refresh;
+end;
+
+procedure TBatch.Cancel;
+begin
+  DB.Statement('update `job_batches` set `cancelled_at` = ? where `id` = ? and `cancelled_at` ' +
+    'is null', [UnixNow, FId]);
+  Refresh;
+end;
+
+function TBatch.Processed: Integer;
+begin
+  Result := FTotal - FPending + FFailed;
+end;
+
+function TBatch.Progress: Integer;
+begin
+  Result := 100;
+  if FTotal > 0 then
+    Result := Processed * 100 div FTotal;
+end;
+
+function TBatch.IsFinished: Boolean;
+begin
+  Result := not FFinished.IsNull;
+end;
+
+function TBatch.IsCancelled: Boolean;
+begin
+  Result := not FCancelled.IsNull;
+end;
+
+{ Seconds since 1970 as a date, or NULL }
+function MomentOf(const Value: TData): TData;
+begin
+  Result := TData.Null;
+  if not Value.IsNull then
+    Result := UnixToDateTime(Value.AsInteger, False);
+end;
+
+function TBatch.ToData: TData;
+begin
+  Result := TData.Map;
+  Result['id'] := FId;
+  Result['name'] := FName;
+  Result['total'] := FTotal;
+  Result['pending'] := FPending;
+  Result['failed'] := FFailed;
+  Result['processed'] := Processed;
+  Result['progress'] := Progress;
+  Result['created_at'] := MomentOf(FCreated);
+  Result['cancelled_at'] := MomentOf(FCancelled);
+  Result['finished_at'] := MomentOf(FFinished);
+end;
+
+function TBatch.GetMember(const Name: string; out Value: TData): Boolean;
+var
+  Data: TData;
+begin
+  Data := ToData;
+  Result := Data.Has(SnakeCase(Name));
+  if Result then
+    Value := Data[SnakeCase(Name)];
+end;
+
+function TJob.Batch: TBatch;
+begin
+  Result := nil;
+  if FBatchId <> '' then
+    Result := Queue.FindBatch(FBatchId);
 end;
 
 class procedure Queue.PushOn(const QueueName: string; Job: TJob);
@@ -526,6 +1072,27 @@ class procedure Queue.DropTables;
 begin
   Schema.DropIfExists('failed_jobs');
   Schema.DropIfExists('jobs');
+end;
+
+class procedure Queue.CreateBatchTable;
+begin
+  with Schema.CreateTable('job_batches') do
+  begin
+    Str('id').Primary;
+    Str('name');
+    Int('total_jobs');
+    Int('pending_jobs');
+    Int('failed_jobs');
+    LongText('options');
+    BigInt('created_at');
+    BigInt('cancelled_at').Nullable;
+    BigInt('finished_at').Nullable;
+  end;
+end;
+
+class procedure Queue.DropBatchTable;
+begin
+  Schema.DropIfExists('job_batches');
 end;
 
 class procedure Queue.Fake;
@@ -597,15 +1164,41 @@ begin
     [UnixNow + Seconds, Job.Id]);
 end;
 
-procedure StoreFailure(const Job: TReserved; const Error: string);
+{ A row that is gone was given to another worker, because this one took too long. That one says
+  what comes next. }
+function DeleteRow(const Job: TReserved): Boolean;
+begin
+  Result := DB.Statement('delete from `jobs` where `id` = ? and `attempts` = ?', [Job.Id,
+    Job.Attempts]) = 1;
+end;
+
+{ Returns what RunPlans has to do }
+function StoreSuccess(const Job: TReserved): TDataArray;
 var
   Transaction: ITransaction;
 begin
+  Result := nil;
   Transaction := DB.Transaction;
+  if DeleteRow(Job) then
+    Result := StoreFollowing(ParseJson(Job.Payload), '');
+  Transaction.Commit;
+end;
+
+function StoreFailure(const Job: TReserved; const Error: string): TDataArray;
+var
+  Transaction: ITransaction;
+begin
+  Result := nil;
+  Transaction := DB.Transaction;
+  if not DeleteRow(Job) then
+  begin
+    Transaction.Commit;
+    Exit;
+  end;
   DB.Statement('insert into `failed_jobs` (`uuid`, `connection`, `queue`, `payload`, `exception`, ' +
     '`failed_at`) values (?, ?, ?, ?, ?, ?)', [RandomToken(16), 'database', Job.QueueName,
     Job.Payload, Error, Now]);
-  DB.Statement('delete from `jobs` where `id` = ?', [Job.Id]);
+  Result := StoreFollowing(ParseJson(Job.Payload), Error);
   Transaction.Commit;
 end;
 
@@ -642,6 +1235,7 @@ var
   Name, Error: string;
   Tries: Integer;
   Start: QWord;
+  Following: TDataArray;
 
   procedure Tell(const What: string);
   begin
@@ -655,11 +1249,12 @@ begin
   Scope := TScope.Create;
   Job := nil;
   Error := '';
+  Following := nil;
   Tries := Options.Tries;
   Name := ParseJson(Reserved.Payload)['job'].AsString;
   try
     try
-      Job := EmptyJob(Reserved.Payload);
+      Job := EmptyJob(ParseJson(Reserved.Payload));
       Job.FAttempts := Reserved.Attempts;
       if Job.Tries > 0 then
         Tries := Job.Tries;
@@ -692,7 +1287,7 @@ begin
       end
       else
       begin
-        DB.Statement('delete from `jobs` where `id` = ?', [Reserved.Id]);
+        Following := StoreSuccess(Reserved);
         Tell('done');
       end;
     end
@@ -705,10 +1300,16 @@ begin
     else
     begin
       Logger.Error(Name + ' failed. ' + Error);
-      StoreFailure(Reserved, Error);
+      Following := StoreFailure(Reserved, Error);
       if Job <> nil then
         TellFailed(Job, Error);
       Tell('failed: ' + Error);
+    end;
+    try
+      RunPlans(Following);
+    except
+      on E: Exception do
+        Logger.Error('What comes after ' + Name + ' failed. ' + ErrorText(E));
     end;
   finally
     Logger.ClearShared;
@@ -817,21 +1418,39 @@ begin
       Result := Concat(Result, DB.Select('select * from `failed_jobs` where `id` = ?', [Id]));
 end;
 
-procedure RetryFailed(const Args: TStringArray);
+function FailuresOfBatch(const Id: string): TDataArray;
 var
   Row: TData;
+begin
+  Result := nil;
+  for Row in DB.Select('select * from `failed_jobs` order by `id`') do
+    if ParseJson(Row['payload'].AsString)['batch'].AsString = Id then
+      Result := Concat(Result, [Row]);
+end;
+
+procedure RetryFailed(const Args: TStringArray);
+var
+  Row, Payload: TData;
   Rows: TDataArray;
   Transaction: ITransaction;
 begin
-  Rows := ChosenFailures(Args);
+  if Option(Args, 'batch', '') <> '' then
+    Rows := FailuresOfBatch(Option(Args, 'batch', ''))
+  else
+    Rows := ChosenFailures(Args);
   if Rows = nil then
     raise EParavel.Create('There is no such job. queue:failed shows the numbers, and queue:retry ' +
-      'needs some of them, or all.');
+      'needs some of them, all, or --batch=.');
   for Row in Rows do
   begin
     Transaction := DB.Transaction;
     InsertJob(Row['queue'].AsString, Row['payload'].AsString, '', 0);
     DB.Statement('delete from `failed_jobs` where `id` = ?', [Row['id']]);
+    Payload := ParseJson(Row['payload'].AsString);
+    { It waits again, and the batch may succeed after all. }
+    if Payload.Has('batch') then
+      DB.Statement('update `job_batches` set `failed_jobs` = `failed_jobs` - 1, `cancelled_at` = ' +
+        'null where `id` = ?', [Payload['batch']]);
     Transaction.Commit;
   end;
   Say(Format('%d jobs are in the queue again.', [Length(Rows)]));
@@ -859,6 +1478,12 @@ begin
     [Option(Args, 'queue', DefaultWork.Queues)])]));
 end;
 
+procedure PruneBatches(const Args: TStringArray);
+begin
+  Say(Format('%d batches deleted.', [DB.Statement('delete from `job_batches` where `finished_at` ' +
+    '< ?', [UnixNow - Int64(StrToIntDef(Option(Args, 'hours', ''), 24)) * 3600])]));
+end;
+
 procedure RestartWorkers(const Args: TStringArray);
 begin
   ForceDirectories(ExtractFileDir(RestartFile));
@@ -870,9 +1495,11 @@ initialization
   RegisterCommand('queue:work', 'Do the jobs of the queue: --queue=default --tries=1 --timeout=60 ' +
     '--sleep=3 --once --stop-when-empty --max-jobs=0 --max-time=0 --force', Work);
   RegisterCommand('queue:failed', 'Show the jobs that have failed', ListFailed);
-  RegisterCommand('queue:retry', 'Try failed jobs again: 5 or all', RetryFailed);
+  RegisterCommand('queue:retry', 'Try failed jobs again: 5, all or --batch=', RetryFailed);
   RegisterCommand('queue:forget', 'Forget failed jobs: 5 or all', ForgetFailed);
   RegisterCommand('queue:clear', 'Delete the jobs that wait: --queue=default', ClearQueue);
+  RegisterCommand('queue:prune-batches', 'Delete batches that ended long ago: --hours=24',
+    PruneBatches);
   RegisterCommand('queue:restart', 'End the workers, so that they start with a new program',
     RestartWorkers);
 end.
