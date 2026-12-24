@@ -24,10 +24,19 @@ type
 
   TViewFunction = function(const Args: array of TData): TData;
 
+  { For Paravel.Livewire. Place is different for every tag in every view. }
+  TMountComponent = function(const Name: string; const Params: TData; const Place: string): string;
+  { What is between @script and @endscript }
+  TKeepScript = procedure(const Place, Html: string);
+
 { Data is a map with the variables. Dots in the name stand for directories. }
-function RenderView(const Name: string; const Data: TData): string;
+function RenderView(const Name: string; const Data: TData): string; overload;
+{ With Marks, comments show where conditions and loops begin and end. Livewire
+  needs them to compare the new HTML with what the browser has. }
+function RenderView(const Name: string; const Data: TData; Marks: Boolean): string; overload;
 { Renders a text instead of a file }
-function RenderText(const Source: string; const Data: TData): string;
+function RenderText(const Source: string; const Data: TData): string; overload;
+function RenderText(const Source: string; const Data: TData; Marks: Boolean): string; overload;
 function ViewExists(const Name: string): Boolean;
 
 (* {{ name(...) }} calls it. Names may have a class, as Str::limit. The program
@@ -39,10 +48,20 @@ procedure RegisterDirective(const Name: string; Func: TViewFunction);
 procedure ShareView(const Name: string; const Value: TData);
 { A variable for all views until the end of the request of this thread }
 procedure ShareRequest(const Name: string; const Value: TData);
+{ What ShareRequest was given, or NULL }
+function RequestShare(const Name: string): TData;
 procedure ClearRequestShare;
 
 { One expression, as between the braces }
 function Evaluate(const Expression: string; const Data: TData): TData;
+
+var
+  { nil without Paravel.Livewire in the program }
+  MountComponent: TMountComponent = nil;
+  KeepScript: TKeepScript = nil;
+  { Whether an error is an answer of its own, such as 404, and not a mistake in the
+    view }
+  KeepError: function(E: Exception): Boolean = nil;
 
 implementation
 
@@ -106,7 +125,7 @@ type
   TNodeKind = (nkText, nkEcho, nkRaw, nkIf, nkSwitch, nkForeach, nkFor, nkWhile, nkBreak,
     nkContinue, nkCode, nkInclude, nkEach, nkExtends, nkSection, nkYield, nkParent, nkPush,
     nkStack, nkOnce, nkComponent, nkSlot, nkProps, nkClass, nkStyle, nkFlag, nkJson, nkCsrf,
-    nkMethod, nkError, nkSession, nkDirective, nkDump);
+    nkMethod, nkError, nkSession, nkDirective, nkDump, nkLivewire, nkScript);
 
   TNode = class;
 
@@ -139,6 +158,8 @@ type
     Branches: TList;
     Attributes: TList;
     KeyName, ItemName: string;
+    { A condition or a loop that may have comments around it }
+    IsBlock: Boolean;
     destructor Destroy; override;
     function AddBranch(Condition: TExpr = nil): TBranch;
   end;
@@ -167,6 +188,9 @@ type
     { Lines are counted from the last place that was asked for. }
     FLine, FLineAt: Integer;
     FEndName: string;
+    { For each @ in the source, whether it is between tags }
+    FOutside: array of Boolean;
+    procedure FindOutside;
     function LineAt(Place: Integer): Integer;
     procedure Fail(const Text: string; Place: Integer);
     procedure AddText(List: TList; Stop: Integer);
@@ -183,6 +207,7 @@ type
     procedure ReadFor(List: TList; const Text: string; Place: Integer);
     procedure ReadCode(List: TList; const Text: string; Place: Integer);
     procedure ReadComponent(List: TList);
+    procedure ReadLivewire(List: TList);
     procedure ReadAttributes(Node: TNode; out Closed: Boolean);
   public
     constructor Create(const AName, Source: string);
@@ -236,12 +261,15 @@ type
     FDepth: Integer;
     FLoop: TLoop;
     FTemplate: ITemplate;
+    FMarks: Boolean;
     procedure Write(const S: string);
     { Between them, Write goes into a text of its own. }
     procedure BeginCapture(out Output: string; out Size: Integer);
     function EndCapture(const Output: string; Size: Integer): string;
     procedure RunNodes(List: TList; var Vars: TData);
     procedure RunNode(Node: TNode; var Vars: TData);
+    procedure RunKind(Node: TNode; var Vars: TData);
+    procedure RunLivewire(Node: TNode; var Vars: TData);
     procedure RunForeach(Node: TNode; var Vars: TData);
     procedure RunComponent(Node: TNode; var Vars: TData);
     procedure RunInclude(Node: TNode; var Vars: TData);
@@ -1373,6 +1401,129 @@ begin
   Result.Kind := Kind;
   Result.Line := LineAt(Place);
   List.Add(Result);
+  if Kind in [nkIf, nkSwitch, nkForeach, nkFor, nkWhile, nkError] then
+  begin
+    if FOutside = nil then
+      FindOutside;
+    Result.IsBlock := FOutside[Place];
+  end;
+end;
+
+{ A comment can be between tags, but not in a tag, in a script or in a text that
+  the browser shows as it is. }
+procedure TTemplateParser.FindOutside;
+var
+  At, Start: Integer;
+  InTag: Boolean;
+  Quote: Char;
+  Name, Raw: string;
+
+  procedure SkipTo(const Mark: string);
+  begin
+    At := PosEx(Mark, FSource, At);
+    if At = 0 then
+      At := Length(FSource) + 1
+    else
+      Inc(At, Length(Mark));
+  end;
+
+  { The brackets of a directive may have a > or quotes in them. }
+  procedure SkipBrackets;
+  var
+    Depth, Stop: Integer;
+    Inner: Char;
+  begin
+    Stop := At;
+    while (Stop <= Length(FSource)) and (FSource[Stop] in [' ', #9]) do
+      Inc(Stop);
+    if Copy(FSource, Stop, 1) <> '(' then Exit;
+    Depth := 0;
+    Inner := #0;
+    while Stop <= Length(FSource) do
+    begin
+      if Inner <> #0 then
+      begin
+        if FSource[Stop] = '\' then
+          Inc(Stop)
+        else if FSource[Stop] = Inner then
+          Inner := #0;
+      end
+      else
+        case FSource[Stop] of
+          '''', '"': Inner := FSource[Stop];
+          '(': Inc(Depth);
+          ')': Dec(Depth);
+        end;
+      Inc(Stop);
+      if (Depth = 0) and (Inner = #0) then Break;
+    end;
+    At := Stop;
+  end;
+
+begin
+  SetLength(FOutside, Length(FSource) + 2);
+  At := 1;
+  InTag := False;
+  Quote := #0;
+  Name := '';
+  Raw := '';
+  while At <= Length(FSource) do
+  begin
+    if Copy(FSource, At, 4) = '{{--' then
+      SkipTo('--}}')
+    else if Copy(FSource, At, 2) = '{{' then
+      SkipTo('}}')
+    else if Copy(FSource, At, 3) = '{!!' then
+      SkipTo('!!}')
+    else if (FSource[At] = '@') and (At < Length(FSource)) and
+      (FSource[At + 1] in ['a'..'z', 'A'..'Z']) then
+    begin
+      FOutside[At] := not InTag and (Raw = '');
+      Inc(At);
+      while (At <= Length(FSource)) and (FSource[At] in ['a'..'z', 'A'..'Z']) do
+        Inc(At);
+      SkipBrackets;
+    end
+    else if InTag then
+    begin
+      if Quote <> #0 then
+      begin
+        if FSource[At] = Quote then
+          Quote := #0;
+      end
+      else if FSource[At] in ['''', '"'] then
+        Quote := FSource[At]
+      else if FSource[At] = '>' then
+      begin
+        InTag := False;
+        if (FSource[At - 1] <> '/') and ((Name = 'script') or (Name = 'style') or
+          (Name = 'textarea') or (Name = 'title')) then
+          Raw := '</' + Name;
+      end;
+      Inc(At);
+    end
+    else if Raw <> '' then
+    begin
+      if SameText(Copy(FSource, At, Length(Raw)), Raw) then
+        Raw := ''
+      else
+        Inc(At);
+    end
+    else if Copy(FSource, At, 4) = '<!--' then
+      Raw := '-->'
+    else if (FSource[At] = '<') and (At < Length(FSource)) and
+      (FSource[At + 1] in ['a'..'z', 'A'..'Z', '/']) then
+    begin
+      Inc(At);
+      Start := At;
+      while (At <= Length(FSource)) and (FSource[At] in ['a'..'z', 'A'..'Z', '0'..'9', '/']) do
+        Inc(At);
+      Name := LowerCase(Copy(FSource, Start, At - Start));
+      InTag := True;
+    end
+    else
+      Inc(At);
+  end;
 end;
 
 function TTemplateParser.Arguments(const Text: string; Place: Integer): TExprList;
@@ -1594,6 +1745,8 @@ begin
     end
     else if (Copy(FSource, FAt, 3) = '<x-') then
       ReadComponent(List)
+    else if Copy(FSource, FAt, 10) = '<livewire:' then
+      ReadLivewire(List)
     else if Copy(FSource, FAt, 4) = '</x-' then
     begin
       AddText(List, FAt);
@@ -1843,8 +1996,8 @@ procedure TTemplateParser.ReadDirective(List: TList);
 const
   { They need parts of Laravel that are not here yet. As plain text they would
     show what they should hide. }
-  Missing: array[0..9] of string = ('auth', 'guest', 'can', 'cannot', 'canany', 'inject', 'vite',
-    'livewire', 'fonts', 'use');
+  Missing: array[0..8] of string = ('auth', 'guest', 'can', 'cannot', 'canany', 'inject', 'vite',
+    'fonts', 'use');
 var
   Start, Place, Stop, I: Integer;
   Written, Name, Text: string;
@@ -2029,6 +2182,16 @@ begin
   end
   else if Name = 'dump' then
     Add(nkDump, True)
+  else if Name = 'livewire' then
+    Add(nkLivewire, True).Text := FName + ':' + IntToStr(Place)
+  else if Name = 'script' then
+  begin
+    Node := Add(nkScript, False);
+    Node.Text := FName + ':' + IntToStr(Place);
+    SkipLineEnd;
+    ReadBody(Node.AddBranch.Body, ['endscript'], Place);
+    SkipLineEnd;
+  end
   else
   begin
     for I := 0 to High(Missing) do
@@ -2166,6 +2329,38 @@ begin
   FTextFrom := FAt;
   if not Closed then
     ReadBody(Node.AddBranch.Body, [Node.Text], Place);
+end;
+
+{ <livewire:note-list :user="$user" wire:key="a" /> }
+procedure TTemplateParser.ReadLivewire(List: TList);
+var
+  Place, Start, Stop: Integer;
+  Node: TNode;
+  Closed: Boolean;
+begin
+  AddText(List, FAt);
+  Place := FAt;
+  Inc(FAt, Length('<livewire:'));
+  Start := FAt;
+  while (FAt <= Length(FSource)) and (FSource[FAt] in ['a'..'z', 'A'..'Z', '0'..'9', '-', '_',
+    '.']) do
+    Inc(FAt);
+  Node := AddNode(List, nkLivewire, Place);
+  Node.ItemName := Copy(FSource, Start, FAt - Start);
+  { For errors in the tag }
+  Node.Text := 'livewire:' + Node.ItemName;
+  ReadAttributes(Node, Closed);
+  Node.Text := FName + ':' + IntToStr(Place);
+  if not Closed then
+  begin
+    Stop := PosEx('</livewire:' + Node.ItemName + '>', FSource, FAt);
+    if Stop = 0 then
+      Fail(Format('</livewire:%s> is missing.', [Node.ItemName]), Place);
+    if Trim(Copy(FSource, FAt, Stop - FAt)) <> '' then
+      Fail(Format('<livewire:%s> cannot have anything in it yet.', [Node.ItemName]), Place);
+    FAt := PosEx('>', FSource, Stop) + 1;
+  end;
+  FTextFrom := FAt;
 end;
 
 { TLoop }
@@ -2536,7 +2731,11 @@ begin
         { The place is not known where the error comes from. The innermost view is
           the right one. }
         on E: EView do raise;
-        on E: EParavel do raise ViewError(FTemplate.Name, E.Message, Node.Line);
+        on E: EParavel do
+          if Assigned(KeepError) and KeepError(E) then
+            raise
+          else
+            raise ViewError(FTemplate.Name, E.Message, Node.Line);
       end;
   end;
 end;
@@ -2808,7 +3007,46 @@ begin
     FSections[Name] := Content;
 end;
 
+{ @livewire('note-list', ['user' => $user], key($id)), or the tag }
+procedure TRenderer.RunLivewire(Node: TNode; var Vars: TData);
+var
+  Name: string;
+  Params, Given: TData;
+begin
+  if not Assigned(MountComponent) then
+    raise EParavel.Create('Livewire needs Paravel.Livewire in the uses clause of the program.');
+  Name := Node.ItemName;
+  if Name <> '' then
+    Params := AttributeValues(Node, Vars)
+  else
+  begin
+    Name := Eval(Node.Args[0], Vars).AsString;
+    Params := TData.Map;
+    if High(Node.Args) > 0 then
+    begin
+      Given := Eval(Node.Args[1], Vars);
+      if Given.Kind = dkMap then
+        Params := Given.Copy;
+    end;
+    if High(Node.Args) > 1 then
+      Params['wire:key'] := Eval(Node.Args[2], Vars);
+  end;
+  Write(MountComponent(Name, Params, Node.Text));
+end;
+
 procedure TRenderer.RunNode(Node: TNode; var Vars: TData);
+begin
+  if not FMarks or not Node.IsBlock then
+  begin
+    RunKind(Node, Vars);
+    Exit;
+  end;
+  Write('<!--[if BLOCK]><![endif]-->');
+  RunKind(Node, Vars);
+  Write('<!--[if ENDBLOCK]><![endif]-->');
+end;
+
+procedure TRenderer.RunKind(Node: TNode; var Vars: TData);
 var
   I, Count: Integer;
   Value, Items, Old: TData;
@@ -3028,6 +3266,13 @@ begin
           Args[I] := Eval(Node.Args[I], Vars);
         Write(TViewFunction(Pointer(Directives.Objects[Directives.IndexOf(Node.Text)]))(Args).AsString);
       end;
+    nkLivewire: RunLivewire(Node, Vars);
+    nkScript:
+      begin
+        if not Assigned(KeepScript) then
+          raise EParavel.Create('@script only works in the view of a Livewire component.');
+        KeepScript(Node.Text, Capture(TBranch(Node.Branches[0]).Body, Vars));
+      end;
     nkDump:
       Write('<pre>' + EscapeHtml(ToJson(Eval(Node.Args[0], Vars), True)) + '</pre>');
   end;
@@ -3095,7 +3340,7 @@ begin
   until False;
 end;
 
-function Render(const Template: ITemplate; const Data: TData): string;
+function Render(const Template: ITemplate; const Data: TData; Marks: Boolean = False): string;
 var
   Renderer: TRenderer;
   Vars: TData;
@@ -3108,6 +3353,7 @@ begin
   if TScope.Current = nil then
     Scope := TScope.Create;
   Renderer := TRenderer.Create;
+  Renderer.FMarks := Marks;
   try
     Vars := Data.Copy;
     if Vars.Kind <> dkMap then
@@ -3125,9 +3371,19 @@ begin
   Result := Render(LoadTemplate(Name), Data);
 end;
 
+function RenderView(const Name: string; const Data: TData; Marks: Boolean): string;
+begin
+  Result := Render(LoadTemplate(Name), Data, Marks);
+end;
+
 function RenderText(const Source: string; const Data: TData): string;
 begin
   Result := Render(TTemplate.Create('text', Source), Data);
+end;
+
+function RenderText(const Source: string; const Data: TData; Marks: Boolean): string;
+begin
+  Result := Render(TTemplate.Create('text', Source), Data, Marks);
 end;
 
 procedure Register(List: TStringList; const Name: string; Func: TViewFunction);
@@ -3159,6 +3415,11 @@ end;
 procedure ShareRequest(const Name: string; const Value: TData);
 begin
   RequestShared[Name] := Value;
+end;
+
+function RequestShare(const Name: string): TData;
+begin
+  Result := RequestShared[Name];
 end;
 
 procedure ClearRequestShare;

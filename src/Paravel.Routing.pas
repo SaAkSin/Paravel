@@ -134,6 +134,10 @@ type
 
 { Calls the middleware and the handler. Raises EHttp with 404 or 405 }
 function Dispatch(Request: TRequest): TResponse;
+{ Asks the middleware of the page at Path whether this request may pass, though it
+  has another address. Returns nil when it may, or else the answer. throttle is
+  left out, because it would count twice. }
+function AskMiddleware(Request: TRequest; const Path: string): TResponse;
 function RouteCount: Integer;
 function RouteAt(Index: Integer): TRoute;
 { Raises EParavel when a route names a middleware that does not exist }
@@ -736,6 +740,68 @@ begin
   Next.FIndex := 0;
   Next.Args := nil;
   Result := Next.Call(Request);
+end;
+
+threadvar
+  Passed: Boolean;
+
+function PassOn(Request: TRequest): TResponse;
+begin
+  Passed := True;
+  Result := NoContent;
+end;
+
+function AskMiddleware(Request: TRequest; const Path: string): TResponse;
+var
+  I, J: Integer;
+  Candidate, Found, Probe: TRoute;
+  Params, Given, OldParams: TData;
+  OldRoute: TObject;
+  Parts: TStringArray;
+  Next: TNext;
+begin
+  Parts := PathParts(Path);
+  Found := nil;
+  Params := TData.Map;
+  for I := 0 to Routes.Count - 1 do
+  begin
+    Candidate := TRoute(Routes[I]);
+    if (Found <> nil) or not Candidate.Match(Parts, Given) then Continue;
+    for J := 0 to High(Candidate.FMethods) do
+      if Candidate.FMethods[J] = 'GET' then
+        Found := Candidate;
+    if Found <> nil then
+      Params := Given;
+  end;
+  if Found = nil then
+    Found := FallbackRoute;
+  if Found = nil then
+    raise EHttp.Create(404);
+  OldParams := Request.Params;
+  OldRoute := Request.Route;
+  Probe := TRoute.Create;
+  try
+    Probe.FPath := Found.FPath;
+    Probe.FName := Found.FName;
+    Probe.FHandler := PassOn;
+    for I := 0 to High(Found.FMiddleware) do
+      if PlainName(Found.FMiddleware[I]) <> 'throttle' then
+        AddTo(Probe.FMiddleware, [Found.FMiddleware[I]]);
+    Request.Params := Params;
+    Request.Route := Probe;
+    Next.FRoute := Probe;
+    { Those for all routes have run already. }
+    Next.FIndex := Length(GlobalMiddleware);
+    Next.Args := nil;
+    Passed := False;
+    Result := Next.Call(Request);
+    if Passed then
+      Result := nil;
+  finally
+    Request.Params := OldParams;
+    Request.Route := OldRoute;
+    Probe.Free;
+  end;
 end;
 
 function RouteCount: Integer;

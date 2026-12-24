@@ -25,16 +25,19 @@ type
     { Does what the command line says. Without one it starts the server. }
     procedure Run;
     procedure RunCommand(const Name: string; const Args: TStringArray);
-    { Answers one request without a server, for tests }
+    { Answers one request without a server, for tests. Headers has a line for each
+      one: 'Accept: application/json' }
     function Handle(const Method, Target: string; const Body: string = '';
       const ContentType: string = 'application/x-www-form-urlencoded';
-      const Cookies: string = ''): TServerReply;
+      const Cookies: string = ''; const Headers: string = ''): TServerReply;
     function IsProduction: Boolean;
     function IsDebug: Boolean;
   end;
 
 { Called when the program starts, so that errors in it can be shown }
-procedure RegisterRoutes(Routes: TProcedure);
+procedure RegisterRoutes(Routes: TProcedure); overload;
+{ First: before those of the program, which may have one for every address }
+procedure RegisterRoutes(Routes: TProcedure; First: Boolean); overload;
 { The program can add commands of its own. }
 procedure RegisterCommand(const Name, Description: string; Command: TCommand);
 { Writes a line into storage/logs/paravel.log }
@@ -83,6 +86,17 @@ procedure RegisterRoutes(Routes: TProcedure);
 begin
   SetLength(RouteLists, Length(RouteLists) + 1);
   RouteLists[High(RouteLists)] := Routes;
+end;
+
+procedure RegisterRoutes(Routes: TProcedure; First: Boolean);
+var
+  I: Integer;
+begin
+  RegisterRoutes(Routes);
+  if not First then Exit;
+  for I := High(RouteLists) downto 1 do
+    RouteLists[I] := RouteLists[I - 1];
+  RouteLists[0] := Routes;
 end;
 
 procedure RegisterCommand(const Name, Description: string; Command: TCommand);
@@ -787,10 +801,11 @@ begin
   DB.Disconnect;
 end;
 
-function TWebApplication.Handle(const Method, Target, Body, ContentType,
-  Cookies: string): TServerReply;
+function TWebApplication.Handle(const Method, Target, Body, ContentType, Cookies,
+  Headers: string): TServerReply;
 var
   Request: TServerRequest;
+  Line: string;
 begin
   PrepareRoutes;
   Result := TServerReply.Create;
@@ -805,6 +820,10 @@ begin
       Request.Headers['Content-Type'] := ContentType;
     if Cookies <> '' then
       Request.Headers['Cookie'] := Cookies;
+    for Line in SplitText(Headers, #10) do
+      if Pos(':', Line) > 0 then
+        Request.Headers[Trim(Copy(Line, 1, Pos(':', Line) - 1))] :=
+          Trim(Copy(Line, Pos(':', Line) + 1, MaxInt));
     HandleRequest(Request, Result);
   finally
     Request.Free;
