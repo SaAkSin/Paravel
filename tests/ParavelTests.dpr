@@ -4,7 +4,7 @@ program ParavelTests;
 uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, Paravel.Support,
   Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
-  Paravel.Application;
+  Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
 var
   WorkDir: string;
@@ -357,6 +357,133 @@ begin
   end;
 end;
 
+{ The manifest is one that Vite 8 has written, with other hashes. }
+procedure TestVite;
+const
+  Manifest =
+    '{"_shared-B1aaaaaa.js":{"file":"assets/shared-B1aaaaaa.js","name":"shared",' +
+    '"imports":["_deep-B2bbbbbb.js"],"css":["assets/shared-C1aaaaaa.css"]},' +
+    '"_deep-B2bbbbbb.js":{"file":"assets/deep-B2bbbbbb.js","imports":["_shared-B1aaaaaa.js"]},' +
+    '"resources/css/app.css":{"file":"assets/app-C2bbbbbb.css","src":"resources/css/app.css",' +
+    '"isEntry":true},' +
+    '"resources/images/logo.svg":{"file":"assets/logo-D1aaaaaa.svg"},' +
+    '"resources/js/app.js":{"file":"assets/app-B3cccccc.js","isEntry":true,' +
+    '"imports":["_shared-B1aaaaaa.js"],"css":["assets/app-C3cccccc.css"]}}';
+  Page = '@vite([''resources/css/app.css'', ''resources/js/app.js''])';
+var
+  Site, Text: string;
+
+  function Render(const Source: string): string;
+  begin
+    Result := RenderText(Source, TData.Map);
+  end;
+
+  function ErrorOf(const Source: string): string;
+  begin
+    Result := '';
+    try
+      Render(Source);
+    except
+      on E: Exception do Result := E.Message;
+    end;
+  end;
+
+  function HeaderOf(const Target, Name: string): string;
+  var
+    Reply: TServerReply;
+  begin
+    Reply := Paravel.Application.Application.Handle('GET', Target);
+    try
+      CheckEquals(200, Reply.Status, Target);
+      Result := Reply.Headers[Name];
+    finally
+      Reply.Free;
+    end;
+  end;
+
+begin
+  Site := BasePath;
+  DeleteFile(Site + 'public/hot');
+  DeleteFile(Site + 'public/build/manifest.json');
+  CheckHas('npm run build', ErrorOf(Page), 'nothing is built yet');
+  SaveText(Site + 'public/build/manifest.json', Manifest);
+  Text := Render(Page);
+  CheckEquals(
+    '<link rel="preload" as="style" href="/build/assets/app-C2bbbbbb.css">'#10 +
+    '<link rel="modulepreload" href="/build/assets/deep-B2bbbbbb.js">'#10 +
+    '<link rel="preload" as="style" href="/build/assets/shared-C1aaaaaa.css">'#10 +
+    '<link rel="modulepreload" href="/build/assets/shared-B1aaaaaa.js">'#10 +
+    '<link rel="preload" as="style" href="/build/assets/app-C3cccccc.css">'#10 +
+    '<link rel="modulepreload" href="/build/assets/app-B3cccccc.js">'#10 +
+    '<link rel="stylesheet" href="/build/assets/app-C2bbbbbb.css">'#10 +
+    '<link rel="stylesheet" href="/build/assets/shared-C1aaaaaa.css">'#10 +
+    '<link rel="stylesheet" href="/build/assets/app-C3cccccc.css">'#10 +
+    '<script type="module" src="/build/assets/app-B3cccccc.js"></script>'#10,
+    Text, 'what was built');
+  CheckEquals('/build/assets/logo-D1aaaaaa.svg',
+    Render('{{ Vite::asset(''resources/images/logo.svg'') }}'), 'a picture');
+  CheckHas('resources/js/other.js', ErrorOf('@vite(''resources/js/other.js'')'), 'not an input');
+  CheckEquals('', Render('@viteReactRefresh'), 'nothing for React');
+  SaveText(Site + 'public/build/manifest.json', StringReplace(Manifest, 'C2bbbbbb', 'C9changed', []));
+  CheckHas('app-C9changed.css', Render(Page), 'built again');
+  SetEnv('ASSET_URL', 'https://cdn.example.com/');
+  CheckEquals('https://cdn.example.com/a.css', Render('{{ asset(''a.css'') }}'), 'another server');
+  CheckHas('src="https://cdn.example.com/build/assets/app-B3cccccc.js"', Render(Page), 'also for Vite');
+  CheckEquals('//other.example.com/a.css', Render('{{ asset(''//other.example.com/a.css'') }}'),
+    'a full address');
+  SetEnv('ASSET_URL', '');
+  CheckEquals('/a.css', Render('{{ asset(''a.css'') }}'), 'this server');
+
+  { While Vite runs }
+  SaveText(Site + 'public/hot', 'http://[::1]:5173'#10);
+  CheckEquals(
+    '<script type="module" src="http://[::1]:5173/@vite/client"></script>'#10 +
+    '<link rel="stylesheet" href="http://[::1]:5173/resources/css/app.css">'#10 +
+    '<script type="module" src="http://[::1]:5173/resources/js/app.js"></script>'#10,
+    Render(Page), 'the server of Vite');
+  CheckHas('5173', Render('@viteReactRefresh'), 'React');
+  CheckEquals('http://[::1]:5173/resources/images/logo.svg',
+    Render('{{ Vite::asset(''resources/images/logo.svg'') }}'), 'a picture from Vite');
+  SetEnv('APP_ENV', 'production');
+  CheckHas('/build/assets/', Render(Page), 'not in production');
+  SetEnv('APP_ENV', 'testing');
+  DeleteFile(Site + 'public/hot');
+
+  { How long browsers keep files }
+  SaveText(Site + 'public/app.css', 'a');
+  SaveText(Site + 'public/build/assets/app-B3cccccc.js', 'b');
+  SaveText(Site + 'public/build/assets/plain.js', 'c');
+  CheckEquals('no-cache', HeaderOf('/app.css', 'Cache-Control'), 'a file that can change');
+  CheckHas('immutable', HeaderOf('/build/assets/app-B3cccccc.js', 'Cache-Control'), 'one with a hash');
+  CheckEquals('no-cache', HeaderOf('/build/assets/plain.js', 'Cache-Control'), 'one without');
+  CheckEquals('no-cache', HeaderOf('/build/manifest.json', 'Cache-Control'), 'the manifest');
+
+  { vite:install }
+  Site := WorkDir + 'vite/';
+  DeleteFile(Site + 'package.json');
+  DeleteFile(Site + 'vite.config.js');
+  DeleteFile(Site + 'resources/js/app.js');
+  SaveText(Site + '.gitignore', '.env'#10'/public/hot'#10);
+  SaveText(Site + 'resources/css/app.css', 'mine');
+  SaveText(Site + 'resources/views/layouts/app.blade.html', '<html>'#10'  <head>'#10'  </head>'#10);
+  Check(not HasVite(Site), 'without Vite');
+  InstallVite(Site);
+  Check(HasVite(Site), 'with Vite');
+  CheckHas('"vite build"', ReadFileText(Site + 'package.json'), 'package.json');
+  CheckEquals('mine', ReadFileText(Site + 'resources/css/app.css'), 'what was there stays');
+  CheckEquals('.env'#10'/public/hot'#10'/node_modules/'#10'/public/build/'#10,
+    ReadFileText(Site + '.gitignore'), '.gitignore');
+  CheckEquals('<html>'#10'  <head>'#10'    ' + Page + #10'  </head>'#10,
+    ReadFileText(Site + 'resources/views/layouts/app.blade.html'), 'the layout');
+  Text := '';
+  try
+    InstallVite(Site);
+  except
+    on E: EParavel do Text := E.Message;
+  end;
+  CheckHas('already', Text, 'only once');
+end;
+
 begin
   WorkDir := IncludeTrailingPathDelimiter(ExpandFileName(ParamStr(1)));
   ForceDirectories(WorkDir + 'site');
@@ -372,6 +499,7 @@ begin
   Run('views', TestViews);
   Run('requests', TestRequests);
   Run('livewire', TestLivewire);
+  Run('vite', TestVite);
   WriteLn(Checks, ' checks, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);

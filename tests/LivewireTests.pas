@@ -290,9 +290,10 @@ begin
   SaveView('livewire/pager', '<div>@foreach ($memos as $memo)<p wire:key="{{ $memo->id }}">' +
     '{{ $memo->title }}</p>@endforeach {!! $memos->links() !!}</div>');
   SaveView('livewire/slow', '<div>{{ $text }}</div>');
-  SaveView('outer', '<html><head></head><body><livewire:outer></livewire:outer></body></html>');
+  SaveView('outer', '<html><head>@livewireStyles</head><body><livewire:outer></livewire:outer>' +
+    '@livewireScripts</body></html>');
   SaveView('pager', '@livewire(''pager'')');
-  SaveView('slow', '<livewire:slow word="now" lazy />');
+  SaveView('slow', '<livewire:slow word="now" lazy /><livewire:slow defer />');
 end;
 
 { Requests }
@@ -580,6 +581,8 @@ begin
   Outer := SnapshotIn(Page, 'outer');
   Inner := SnapshotIn(Page, 'inner');
   CheckHas('inner 0', Page, 'the inner one');
+  CheckEquals(2, Length(Page.Split(['livewire.js?'])), 'the script is there once');
+  CheckEquals(2, Length(Page.Split(['data-livewire-style'])), 'and the styles');
   CheckEquals('["total"]', ToJson(ParseJson(Inner)['memo']['props']), 'its props');
   Both := ParseJson(LivewirePayload(Outer, Token, TData.Map, ['more', None]));
   Part := ParseJson(LivewirePayload(Inner, Token, TData.Map, ['$commit', None]));
@@ -626,6 +629,7 @@ begin
   Slow := SnapshotIn(Page, 'slow');
   CheckHas('>wait</div>', Page, 'the placeholder');
   CheckHas('x-intersect="', Page, 'when it is seen');
+  CheckHas('x-init="', Page, 'or at once');
   Params := Between(Unescape(Page), '__lazyLoad(''', '''');
   Send(Slow, TData.Map, ['$refresh', None]);
   CheckEquals(419, Status, 'nothing before it is loaded');

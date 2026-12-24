@@ -50,7 +50,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
-  Paravel.Session, Paravel.Validation, Paravel.Routing;
+  Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup;
 
 type
   TNamedCommand = record
@@ -60,7 +60,7 @@ type
 
 const
   { With the most important ones first }
-  OwnCommands: array[0..9, 0..1] of string = (
+  OwnCommands: array[0..10, 0..1] of string = (
     ('serve', 'Start the web server: --host=127.0.0.1 --port=8000'),
     ('migrate', 'Run the migrations that have not run: --seed'),
     ('migrate:rollback', 'Undo the last migrations: --step=1'),
@@ -70,6 +70,7 @@ const
     ('route:list', 'Show all routes'),
     ('storage:link', 'Make public/storage lead to storage/app/public'),
     ('session:clear', 'Delete all sessions'),
+    ('vite:install', 'Add the files that Vite needs for CSS and JavaScript'),
     ('list', 'Show the commands'));
 
 var
@@ -375,8 +376,14 @@ begin
     Name := Name + '/' + Parts[I];
   end;
   Name := BasePath('public') + Name;
-  if FileExists(Name) and not DirectoryExists(Name) then
-    Result := SendFile(Name);
+  if not FileExists(Name) or DirectoryExists(Name) then Exit;
+  Result := SendFile(Name);
+  { Without this, browsers guess how long they can show an old file. With no-cache they
+    keep it too, but ask first, and a short 304 is the answer. }
+  if IsHashedAsset(Request.Path) then
+    Result.WithHeader('Cache-Control', 'public, max-age=31536000, immutable')
+  else
+    Result.WithHeader('Cache-Control', 'no-cache');
 end;
 
 procedure AddCookie(Request: TRequest; Response: TResponse);
@@ -617,6 +624,14 @@ begin
   Say(Format('%d sessions deleted.', [Count]));
 end;
 
+procedure ViteInstall;
+var
+  Line: string;
+begin
+  for Line in InstallVite(BasePath) do
+    Say('  ' + Line);
+end;
+
 { TWebApplication }
 
 function TWebApplication.IsProduction: Boolean;
@@ -753,6 +768,8 @@ begin
     StorageLink
   else if Name = 'session:clear' then
     SessionClear
+  else if Name = 'vite:install' then
+    ViteInstall
   else if (Name = 'list') or (Name = 'help') or (Name = '--help') or (Name = '-h') then
     ShowHelp
   else

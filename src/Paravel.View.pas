@@ -52,6 +52,10 @@ procedure ShareRequest(const Name: string; const Value: TData);
 function RequestShare(const Name: string): TData;
 procedure ClearRequestShare;
 
+{ The address of a file in public, as asset() gives it: 'app.css' -> '/app.css'. It begins
+  with ASSET_URL when .env has that. }
+function AssetUrl(const Path: string): string;
+
 { One expression, as between the braces }
 function Evaluate(const Expression: string; const Data: TData): TData;
 
@@ -3776,14 +3780,18 @@ begin
 end;
 
 { asset() is here, so that views without a server can be tried as well. }
-function FnAsset(const Args: array of TData): TData;
-var
-  Path: string;
+function AssetUrl(const Path: string): string;
 begin
-  Path := Need(Args, 0).AsString;
-  if (Pos('://', Path) = 0) and (Copy(Path, 1, 1) <> '/') then
-    Path := '/' + Path;
   Result := Path;
+  if (Pos('://', Path) > 0) or StartsWith('//', Path) then Exit;
+  if not StartsWith('/', Path) then
+    Result := '/' + Path;
+  Result := ExcludeTrailingPathDelimiter(Env('ASSET_URL')) + Result;
+end;
+
+function FnAsset(const Args: array of TData): TData;
+begin
+  Result := AssetUrl(Need(Args, 0).AsString);
 end;
 
 initialization

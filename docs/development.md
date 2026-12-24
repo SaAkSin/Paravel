@@ -12,6 +12,10 @@
 | `Paravel.Session` | 세션 |
 | `Paravel.Validation` | `required\|max:255` 같은 규칙으로 하는 입력 검사 |
 | `Paravel.View` | 블레이드 템플릿 |
+| `Paravel.Livewire` | Livewire 컴포넌트 |
+| `Paravel.LivewireScript` | 브라우저에서 도는 Livewire 4의 스크립트. `scripts/livewire-script.sh`가 만듭니다. |
+| `Paravel.Vite` | `@vite`와 Vite가 만든 파일의 주소 |
+| `Paravel.ViteSetup` | 프로젝트에 Vite를 더하는 `vite:install` |
 | `Paravel.Model` | 쿼리 빌더와 모델 |
 | `Paravel.Database` | SQLite와 MySQL 접속, 스키마, 마이그레이션, 시더 |
 | `Paravel.Server` | 웹서버 |
@@ -28,7 +32,7 @@
 tests/run.sh
 ```
 
-시험 프로그램을 빌드해서 실행하고, `examples/Notes`를 빌드해서 마이그레이션과 라우트 목록까지 확인합니다. 결과는 `build/tests`에 남습니다.
+시험 프로그램을 빌드해서 실행하고, `examples`의 예제를 빌드해서 마이그레이션과 라우트 목록까지 확인합니다. 결과는 `build/tests`에 남습니다.
 
 다른 컴파일러를 쓰려면 환경 변수 `FPC`에 경로를, 옵션을 더하려면 `FPCFLAGS`에 적습니다.
 
