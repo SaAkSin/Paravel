@@ -6,7 +6,8 @@ unit Paravel.Http;
 interface
 
 uses
-  SysUtils, Classes, Paravel.Support, Paravel.Server, Paravel.Session, Paravel.Validation;
+  SysUtils, Classes, Paravel.Support, Paravel.Server, Paravel.Session, Paravel.Validation,
+  Paravel.Model;
 
 type
   { Becomes a page with this status: Abort(404) }
@@ -32,17 +33,51 @@ type
     function MimeType: string;
     { From MimeType if that is known: jpg }
     function Extension: string;
+    { The size of a picture in pixels, or False }
+    function PictureSize(out Width, Height: Integer): Boolean;
     { Writes it into storage/app and Dir with a new name, and returns that name
       with Dir. 'public/...' can be reached by browsers when public/storage is a
-      link to it. }
-    function Store(const Dir: string): string;
-    function StoreAs(const Dir, Name: string): string;
+      link to it. Disk is one of Paravel.Storage, for programs that use it. }
+    function Store(const Dir: string; const Disk: string = ''): string;
+    function StoreAs(const Dir, Name: string; const Disk: string = ''): string;
     function GetMember(const Name: string; out Value: TData): Boolean; override;
     { As the browser says. Never use it as the name of a file. }
     property ClientName: string read FClientName;
     property ClientType: string read FContentType;
     property Content: string read FContent;
     property Size: Int64 read GetSize;
+  end;
+
+  TRequest = class;
+
+  { A form with its rules, so that they are not in the controller:
+
+      TStorePost = class(TFormRequest)
+      public
+        function Rules: TStringArray; override;
+      end;
+
+      Input := TStorePost.Validate(Request); }
+  TFormRequest = class
+  private
+    FRequest: TRequest;
+    FInput: TData;
+  public
+    constructor Create(ARequest: TRequest); virtual;
+    { False is an answer with the status 403. }
+    function Authorize: Boolean; virtual;
+    { Changes Input before the rules see it }
+    procedure Prepare; virtual;
+    { Names of fields and rules in turn: ['title', 'required|max:255'] }
+    function Rules: TStringArray; virtual; abstract;
+    function Messages: TStringArray; virtual;
+    { More checks after the rules: Errors.Add('title', '...') }
+    procedure Check(Errors: TErrorBag); virtual;
+    { The last change to what Validate returns }
+    procedure Passed(var Valid: TData); virtual;
+    class function Validate(Request: TRequest): TData;
+    property Request: TRequest read FRequest;
+    property Input: TData read FInput write FInput;
   end;
 
   TRequest = class(TDataObject)
@@ -53,6 +88,13 @@ type
     FSession: TSession;
     FStateless: Boolean;
     FRoute: TObject;
+    FModels: TData;
+    FUser: TModel;
+    FUserKnown: Boolean;
+    FToken: TDataObject;
+    FQueued: TData;
+    procedure SetParams(const Value: TData);
+    procedure SetUser(Value: TModel);
     function GetInput(const Name: string): TData;
     function GetSession: TSession;
     procedure ReadCookies;
@@ -79,14 +121,30 @@ type
     function Bool(const Name: string): Boolean;
     { A part of the path: post when the route is /posts/ and post in braces }
     function Param(const Name: string): string;
+    { The model that a part of the path stands for: TPost(Request.Model('post')). The route
+      says which one with Bind, or Route.Model does for all routes. }
+    function Model(const Name: string): TModel;
+    { Who has logged in, or nil. See Paravel.Auth. }
+    function User: TModel;
     function Header(const Name: string; const Default: string = ''): string;
+    { The token of the header "Authorization: Bearer ..." }
+    function BearerToken: string;
     function Cookie(const Name: string; const Default: string = ''): string;
+    { One of WithEncryptedCookie. '' when somebody has changed it }
+    function EncryptedCookie(const Name: string): string;
+    { Goes with whatever response this request gets }
+    procedure QueueCookie(const Name, Value: string; Minutes: Integer = 0);
+    { For the program that answers }
+    procedure SendQueuedCookies(Response: TObject);
     { nil without a file }
     function UploadedFile(const Name: string): TUploadedFile;
     { Raises EValidation, which leads back to the form. Returns the fields with a
       rule: Request.Validate(['title', 'required|max:255']) }
     function Validate(const Rules: array of string): TData; overload;
     function Validate(const Rules, Messages: array of string): TData; overload;
+    { The first of Names that the browser asks for, or the first one:
+        Lang.SetLocale(Request.PreferredLanguage(['en', 'ko'])); }
+    function PreferredLanguage(const Names: array of string): string;
     function Ip: string;
     function UserAgent: string;
     function IsSecure: Boolean;
@@ -112,12 +170,17 @@ type
     property Body: string read FBody;
     property Headers: THeaders read FHeaders;
     property Cookies: TData read FCookies;
-    property Params: TData read FParams write FParams;
+    property Params: TData read FParams write SetParams;
     property Session: TSession read GetSession;
     { Set for routes with the middleware api }
     property Stateless: Boolean read FStateless write FStateless;
     { The TRoute, or nil }
     property Route: TObject read FRoute write FRoute;
+    { For Paravel.Auth, which finds the user once in a request }
+    property KnownUser: TModel read FUser write SetUser;
+    property IsUserKnown: Boolean read FUserKnown write FUserKnown;
+    { For Paravel.Tokens: the token that came with this request, or nil }
+    property Token: TDataObject read FToken write FToken;
     { Request['title'] is Request.Input('title'). }
     property Values[const Name: string]: TData read GetInput; default;
   end;
@@ -138,6 +201,8 @@ type
     { Zero minutes: until the browser is closed }
     function WithCookie(const Name, Value: string; Minutes: Integer = 0): TResponse;
     function WithoutCookie(const Name: string): TResponse;
+    { One that the browser cannot read or change. It needs APP_KEY. }
+    function WithEncryptedCookie(const Name, Value: string; Minutes: Integer = 0): TResponse;
     { A variable for the view }
     function WithData(const Name: string; const Value: TData): TResponse;
     { A value for the next request: session('status') }
@@ -187,9 +252,18 @@ type
 var
   { Gets every page that a view has made. Paravel.Livewire adds its script. }
   PageFilter: TPageFilter = nil;
+  { Paravel.Auth finds the user here. }
+  { nil without Paravel.Storage in the program }
+  StoreOnDisk: procedure(const Disk, Path, Content: string) = nil;
+  FindUser: function(Request: TRequest): TModel = nil;
+  { Paravel.Routing finds the model of a parameter, and raises EModelNotFound. }
+  FindModel: function(Request: TRequest; const Name: string): TModel = nil;
 
 { /posts -> http://localhost:8000/posts }
 function FullAddress(const Path: string): string;
+{ The same address on the server of APP_URL, when .env has that. A request can claim to be for
+  any server, so links in mails must not take the name from there. }
+function MailAddress(const Url: string): string;
 { a=1&b[]=2&c[d]=3 }
 function ParseForm(const Text: string): TData;
 function ContentTypeOf(const FileName: string): string;
@@ -199,7 +273,7 @@ function AddressWith(const Name, Value: string): string;
 implementation
 
 uses
-  StrUtils, DateUtils, Math, Paravel.View, Paravel.Model;
+  StrUtils, DateUtils, Math, Paravel.View, Paravel.Crypto;
 
 threadvar
   Current: TRequest;
@@ -351,28 +425,120 @@ begin
   Result := Name;
 end;
 
-function TUploadedFile.Store(const Dir: string): string;
+function TUploadedFile.Store(const Dir, Disk: string): string;
 var
   Name: string;
 begin
   Name := RandomToken(20);
   if Extension <> '' then
     Name := Name + '.' + Extension;
-  Result := StoreAs(Dir, Name);
+  Result := StoreAs(Dir, Name, Disk);
 end;
 
-function TUploadedFile.StoreAs(const Dir, Name: string): string;
+function TUploadedFile.StoreAs(const Dir, Name, Disk: string): string;
 begin
   Result := Name;
   if Dir <> '' then
     Result := ExcludeTrailingPathDelimiter(Dir) + '/' + Name;
   if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) then
     raise EParavel.CreateFmt('A file cannot be stored as "%s".', [Result]);
+  if Assigned(StoreOnDisk) then
+  begin
+    StoreOnDisk(Disk, Result, FContent);
+    Exit;
+  end;
+  if Disk <> '' then
+    raise EParavel.Create('The program needs Paravel.Storage for the disk ' + Disk + '.');
   ForceDirectories(ExtractFileDir(BasePath('storage/app/' + Result)));
   WriteFileText(BasePath('storage/app/' + Result), FContent);
 end;
 
+function TUploadedFile.PictureSize(out Width, Height: Integer): Boolean;
+var
+  Kind, Part: string;
+  At, Size: Integer;
+
+  { A number of several bytes, with the largest one first or last }
+  function Number(Index, Count: Integer; LargeFirst: Boolean): Integer;
+  var
+    I: Integer;
+  begin
+    Result := 0;
+    if Index + Count - 1 > Length(FContent) then Exit;
+    for I := 0 to Count - 1 do
+      if LargeFirst then
+        Result := Result shl 8 or Ord(FContent[Index + I])
+      else
+        Result := Result or Ord(FContent[Index + I]) shl (8 * I);
+  end;
+
+begin
+  Width := 0;
+  Height := 0;
+  Kind := MimeType;
+  if Kind = 'image/png' then
+  begin
+    Width := Number(17, 4, True);
+    Height := Number(21, 4, True);
+  end
+  else if Kind = 'image/gif' then
+  begin
+    Width := Number(7, 2, False);
+    Height := Number(9, 2, False);
+  end
+  else if Kind = 'image/bmp' then
+  begin
+    Width := Number(19, 4, False);
+    { Less than zero when the first line is at the top }
+    Height := Abs(Number(23, 4, False));
+  end
+  else if Kind = 'image/webp' then
+  begin
+    Part := Copy(FContent, 13, 4);
+    if Part = 'VP8 ' then
+    begin
+      Width := Number(27, 2, False) and $3FFF;
+      Height := Number(29, 2, False) and $3FFF;
+    end
+    else if Part = 'VP8L' then
+    begin
+      Width := Number(22, 2, False) and $3FFF + 1;
+      Height := Number(23, 3, False) shr 6 and $3FFF + 1;
+    end
+    else if Part = 'VP8X' then
+    begin
+      Width := Number(25, 3, False) + 1;
+      Height := Number(28, 3, False) + 1;
+    end;
+  end
+  else if Kind = 'image/jpeg' then
+  begin
+    { Parts with a length, until the one that describes the picture }
+    At := 3;
+    while (At + 8 <= Length(FContent)) and (FContent[At] = #$FF) do
+    begin
+      if FContent[At + 1] = #$FF then
+      begin
+        Inc(At);
+        Continue;
+      end;
+      if (FContent[At + 1] in [#$C0..#$CF]) and not (FContent[At + 1] in [#$C4, #$C8, #$CC]) then
+      begin
+        Height := Number(At + 5, 2, True);
+        Width := Number(At + 7, 2, True);
+        Break;
+      end;
+      Size := Number(At + 2, 2, True);
+      if Size < 2 then Break;
+      Inc(At, Size + 2);
+    end;
+  end;
+  Result := (Width > 0) and (Height > 0);
+end;
+
 function TUploadedFile.GetMember(const Name: string; out Value: TData): Boolean;
+var
+  Width, Height: Integer;
 begin
   Result := True;
   if Name = 'size' then
@@ -381,6 +547,17 @@ begin
     Value := Extension
   else if Name = 'name' then
     Value := FClientName
+  else if Name = 'mime' then
+    Value := MimeType
+  else if (Name = 'width') or (Name = 'height') then
+  begin
+    if not PictureSize(Width, Height) then
+      Value := 0
+    else if Name = 'width' then
+      Value := Width
+    else
+      Value := Height;
+  end
   else
     Result := inherited GetMember(Name, Value);
 end;
@@ -503,6 +680,8 @@ begin
   FBody := Source.Body;
   FRemoteAddress := Source.RemoteAddress;
   FParams := TData.Map;
+  FModels := TData.Map;
+  FQueued := TData.Map;
   FForm := TData.Map;
   FQuery := TData.Map;
   FCookies := TData.Map;
@@ -769,6 +948,77 @@ begin
   Result := FParams[Name].AsString;
 end;
 
+procedure TRequest.SetParams(const Value: TData);
+begin
+  FParams := Value;
+  FModels := TData.Map;
+end;
+
+procedure TRequest.SetUser(Value: TModel);
+begin
+  FUser := Value;
+  FUserKnown := True;
+end;
+
+function TRequest.Model(const Name: string): TModel;
+begin
+  if not FModels.Has(Name) then
+  begin
+    Result := nil;
+    if Assigned(FindModel) then
+      Result := FindModel(Self, Name);
+    if Result = nil then
+      raise EParavel.CreateFmt('The route has no model for "%s". Bind names one.', [Name]);
+    FModels[Name] := Result;
+  end;
+  Result := TModel(FModels[Name].AsObject);
+end;
+
+function TRequest.User: TModel;
+begin
+  if not FUserKnown and Assigned(FindUser) then
+    SetUser(FindUser(Self));
+  Result := FUser;
+end;
+
+function TRequest.BearerToken: string;
+begin
+  Result := '';
+  if StartsWith('bearer ', LowerCase(Header('Authorization'))) then
+    Result := Trim(Copy(Header('Authorization'), 8, MaxInt));
+end;
+
+{ The name is a part of the text, so that one cookie cannot take the place of another. }
+function TRequest.EncryptedCookie(const Name: string): string;
+begin
+  Result := '';
+  if Cookie(Name) = '' then Exit;
+  try
+    Result := Crypt.Decrypt(Cookie(Name));
+  except
+    on E: EDecrypt do Exit;
+  end;
+  if StartsWith(Name + '|', Result) then
+    Delete(Result, 1, Length(Name) + 1)
+  else
+    Result := '';
+end;
+
+procedure TRequest.QueueCookie(const Name, Value: string; Minutes: Integer);
+begin
+  FQueued[Name] := Pairs(['value', Value, 'minutes', Minutes]);
+end;
+
+procedure TRequest.SendQueuedCookies(Response: TObject);
+var
+  I: Integer;
+begin
+  for I := 0 to FQueued.Count - 1 do
+    TResponse(Response).WithCookie(FQueued.KeyAt(I), FQueued.At(I)['value'].AsString,
+      FQueued.At(I)['minutes'].AsInteger);
+  FQueued := TData.Map;
+end;
+
 function TRequest.Header(const Name, Default: string): string;
 begin
   Result := FHeaders[Name];
@@ -801,6 +1051,93 @@ end;
 function TRequest.Validate(const Rules, Messages: array of string): TData;
 begin
   Result := ValidateData(All, Rules, Messages);
+end;
+
+function TRequest.PreferredLanguage(const Names: array of string): string;
+var
+  Part, Name, Wanted: string;
+  Best, Weight: Double;
+  At: Integer;
+begin
+  Result := '';
+  if Length(Names) > 0 then
+    Result := Names[0];
+  Best := 0;
+  { ko-KR,ko;q=0.9,en;q=0.8 }
+  for Part in SplitText(Header('Accept-Language'), ',') do
+  begin
+    At := Pos(';q=', LowerCase(Part));
+    Weight := 1;
+    Wanted := Trim(Part);
+    if At > 0 then
+    begin
+      Weight := StrToFloatDef(Trim(Copy(Part, At + 3, MaxInt)), 0, PlainFormat);
+      Wanted := Trim(Copy(Part, 1, At - 1));
+    end;
+    if Weight <= Best then Continue;
+    Wanted := LowerCase(StringReplace(Wanted, '_', '-', [rfReplaceAll]));
+    for Name in Names do
+      if (Wanted = LowerCase(StringReplace(Name, '_', '-', [rfReplaceAll]))) or
+        (Copy(Wanted, 1, 2) = LowerCase(Copy(Name, 1, 2))) and
+        ((Length(Wanted) = 2) or (Length(Name) = 2)) then
+      begin
+        Best := Weight;
+        Result := Name;
+        Break;
+      end;
+  end;
+end;
+
+{ TFormRequest }
+
+constructor TFormRequest.Create(ARequest: TRequest);
+begin
+  inherited Create;
+  FRequest := ARequest;
+  FInput := ARequest.All;
+end;
+
+function TFormRequest.Authorize: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TFormRequest.Prepare;
+begin
+end;
+
+function TFormRequest.Messages: TStringArray;
+begin
+  Result := nil;
+end;
+
+procedure TFormRequest.Check(Errors: TErrorBag);
+begin
+end;
+
+procedure TFormRequest.Passed(var Valid: TData);
+begin
+end;
+
+class function TFormRequest.Validate(Request: TRequest): TData;
+var
+  Form: TFormRequest;
+  Errors: TErrorBag;
+begin
+  Form := Create(Request);
+  try
+    if not Form.Authorize then
+      raise EHttp.Create(403);
+    Form.Prepare;
+    Errors := TErrorBag.Create;
+    Result := CheckData(Form.Input, Form.Rules, Form.Messages, Errors);
+    Form.Check(Errors);
+    if Errors.Any then
+      raise EValidation.Create(Errors.Messages);
+    Form.Passed(Result);
+  finally
+    Form.Free;
+  end;
 end;
 
 { Anybody can send X-Forwarded-For. It only counts from the proxies that .env
@@ -926,6 +1263,12 @@ begin
     Value := Input(Args[0].AsString)
   else if (Name = 'input') and (Length(Args) = 2) then
     Value := Input(Args[0].AsString, Args[1])
+  else if (Name = 'user') and (Length(Args) = 0) then
+  begin
+    Value := TData.Null;
+    if User <> nil then
+      Value := User;
+  end
   else
     Result := inherited CallMember(Name, Args, Value);
 end;
@@ -980,6 +1323,11 @@ end;
 function TResponse.WithoutCookie(const Name: string): TResponse;
 begin
   Result := WithCookie(Name, '', -60 * 24 * 365);
+end;
+
+function TResponse.WithEncryptedCookie(const Name, Value: string; Minutes: Integer): TResponse;
+begin
+  Result := WithCookie(Name, Crypt.Encrypt(Name + '|' + Value), Minutes);
 end;
 
 function TResponse.WithData(const Name: string; const Value: TData): TResponse;
@@ -1229,6 +1577,18 @@ begin
     Result := Result + '/' + Path;
 end;
 
+function MailAddress(const Url: string): string;
+var
+  At: Integer;
+begin
+  Result := FullAddress(Url);
+  if Env('APP_URL') = '' then Exit;
+  At := PosEx('/', Result, Pos('://', Result) + 3);
+  if At = 0 then
+    At := Length(Result) + 1;
+  Result := ExcludeTrailingPathDelimiter(Env('APP_URL')) + Copy(Result, At, MaxInt);
+end;
+
 function AddressWith(const Name, Value: string): string;
 var
   Parts: TStringArray;
@@ -1255,6 +1615,19 @@ end;
 function AddressOfPage(Page: Integer): string;
 begin
   Result := AddressWith('page', IntToStr(Page));
+end;
+
+{ For TCursorPaginator }
+function CursorOfRequest: string;
+begin
+  Result := '';
+  if Current <> nil then
+    Result := Current.Query['cursor'].AsString;
+end;
+
+function AddressOfCursor(const Cursor: string): string;
+begin
+  Result := AddressWith('cursor', Cursor);
 end;
 
 { For views }
@@ -1323,6 +1696,8 @@ end;
 initialization
   CurrentPage := PageOfRequest;
   PageUrl := AddressOfPage;
+  CurrentCursor := CursorOfRequest;
+  CursorUrl := AddressOfCursor;
   RegisterViewFunction('csrf_token', FnCsrfToken);
   RegisterViewFunction('csrf_field', FnCsrfField);
   RegisterViewFunction('old', FnOld);

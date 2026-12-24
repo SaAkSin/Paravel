@@ -10,6 +10,9 @@
 | `Paravel.Routing` | 라우트, 그룹, 미들웨어, 라우트의 주소 |
 | `Paravel.Http` | 요청과 응답 |
 | `Paravel.Session` | 세션 |
+| `Paravel.Auth`, `Paravel.Accounts`, `Paravel.Tokens` | 로그인과 권한, 비밀번호 재설정과 주소 확인, API 토큰 |
+| `Paravel.Crypto` | 해시와 암호화. SHA-256, AES, bcrypt를 직접 계산합니다. |
+| `Paravel.Cors` | 다른 사이트의 요청 |
 | `Paravel.Validation` | `required\|max:255` 같은 규칙으로 하는 입력 검사 |
 | `Paravel.View` | 블레이드 템플릿 |
 | `Paravel.Livewire` | Livewire 컴포넌트 |
@@ -17,12 +20,17 @@
 | `Paravel.Vite` | `@vite`와 Vite가 만든 파일의 주소 |
 | `Paravel.ViteSetup` | 프로젝트에 Vite를 더하는 `vite:install` |
 | `Paravel.Model` | 쿼리 빌더와 모델 |
-| `Paravel.Database` | SQLite와 MySQL 접속, 스키마, 마이그레이션, 시더 |
+| `Paravel.Resource` | API에 보여 줄 값과 JSON:API |
+| `Paravel.Factory` | 테스트와 시더의 모델 |
+| `Paravel.Cache`, `Paravel.Queue`, `Paravel.Events`, `Paravel.Schedule`, `Paravel.Logging` | 캐시와 잠금, 큐, 이벤트, 스케줄, 로그 |
+| `Paravel.Mail`, `Paravel.HttpClient`, `Paravel.Storage` | 메일, 다른 서버에 하는 요청, 파일 저장소 |
+| `Paravel.Lang` | 여러 언어의 글 |
+| `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |
 | `Paravel.Server` | 웹서버 |
 | `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
 | `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
-| `Paravel.MySqlLib` | MySQL 클라이언트 라이브러리 |
+| `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.CurlLib` | MySQL, PostgreSQL, libcurl의 라이브러리. 처음 쓸 때 읽습니다. |
 
 `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것입니다.
 
@@ -35,6 +43,12 @@ tests/run.sh
 ```
 
 시험 프로그램을 빌드해서 실행하고, `examples`의 예제를 빌드해서 예제의 테스트, 마이그레이션과 라우트 목록까지 확인합니다. 결과는 `build/tests`에 남습니다.
+
+MySQL이나 PostgreSQL에서도 시험하려면 빌드된 프로그램을 다시 실행합니다. 그 데이터베이스의 테이블은 모두 지워집니다.
+
+```sh
+TEST_DB=pgsql DB_DATABASE=paravel_test DB_USERNAME=postgres build/tests/ParavelTests build/tests/work
+```
 
 다른 컴파일러를 쓰려면 환경 변수 `FPC`에 경로를, 옵션을 더하려면 `FPCFLAGS`에 적습니다.
 

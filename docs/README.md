@@ -6,13 +6,21 @@
 | --- | --- |
 | [새 프로젝트 만들기](getting-started.md) | 폴더 구조, 프로그램 파일, 컴파일 |
 | [라우트와 컨트롤러](routing.md) | 라우트, 그룹, 미들웨어, 요청, 응답, 세션 |
-| [입력 검사](validation.md) | 규칙 목록, 오류 메시지, 직접 만드는 규칙 |
+| [로그인과 권한](auth.md) | 로그인, 정책, 비밀번호 재설정, 해시와 암호화, CORS |
+| [입력 검사](validation.md) | 규칙 목록, 폼 요청, 오류 메시지, 직접 만드는 규칙 |
 | [뷰](views.md) | 블레이드 템플릿, 레이아웃, 컴포넌트 |
 | [Livewire](livewire.md) | JavaScript 없이 움직이는 화면 |
 | [CSS와 JavaScript](assets.md) | `public`의 파일, Vite, 캐시 |
 | [데이터베이스](database.md) | 접속, 마이그레이션, 시더, SQL, 트랜잭션 |
-| [모델](models.md) | 열, 쿼리, 관계, 소프트 삭제, 페이지 나누기 |
-| [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인 |
+| [모델](models.md) | 열, 쿼리, 관계, 값의 변환, 관찰자, 페이지 나누기 |
+| [API](api.md) | 토큰, 리소스, JSON:API |
+| [캐시와 잠금](cache.md) | 값을 얼마 동안 두기, 한 번에 하나만 하기 |
+| [큐, 이벤트, 스케줄](queue.md) | 뒤로 미루는 일, 알리고 듣기, 정해진 시간에 하는 일 |
+| [메일](mail.md) | 메일 클래스, 보내는 곳 |
+| [다른 서버에 요청하기](http-client.md) | HTTP 클라이언트 |
+| [파일 저장소](storage.md) | 디스크, S3, 잠시 쓰는 주소 |
+| [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |
+| [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인, 팩토리 |
 | [설정, 명령, 배포](configuration.md) | `.env`, 명령, 서버에 올리기 |
 | [소스 구성과 시험](development.md) | 유닛이 하는 일, 자동 시험 |
 

@@ -28,6 +28,26 @@ initialization
 - 이름을 붙이면 `RouteUrl('posts.show', [5])`로 주소를 만들고, 뷰에서는 `route('posts.show', $post)`를 씁니다.
 - `route:list` 명령은 모든 라우트를 보여 줍니다.
 
+### 모델 찾기
+
+매개 변수의 모델을 컨트롤러 앞에서 찾습니다. 없으면 404입니다.
+
+```pascal
+Route.Get('/posts/{post}', TPostController.Show).Bind('post', TPost);
+Post := TPost(Request.Model('post'));
+```
+
+`{post:slug}`는 키 대신 `slug` 열로 찾습니다. `Route.Model('post', TPost)`는 모든 라우트에 정하고, `ScopeBindings`는 `/users/1/posts/5`에서 그 사용자의 글만 찾습니다.
+
+### 서명된 주소
+
+아무도 고칠 수 없는 주소입니다. 메일의 링크에 씁니다. `APP_KEY`가 필요합니다.
+
+```pascal
+Link := SignedUrl('invites.show', [Invite.Id], 60);   // 60분 동안
+Route.Get('/invites/{invite}', ShowInvite).Name('invites.show').Middleware(['signed']);
+```
+
 ### 리소스
 
 `Route.Resource`는 흔히 쓰는 일곱 라우트를 하나씩 더합니다. 필요한 것만 적습니다.
@@ -82,7 +102,7 @@ end;
 | `Request.Header('Accept')`, `Request.Cookie('theme')` | 헤더와 쿠키 |
 | `Request.Validate([...])` | [입력 검사](validation.md) |
 
-올라온 파일은 `Store('public/photos')`로 `storage/app` 아래에 새 이름으로 저장합니다. `storage:link` 명령을 한 번 실행하면 `public`에 저장한 파일을 브라우저에서 볼 수 있습니다. `ClientName`은 브라우저가 보낸 이름이므로 파일 이름으로 쓰지 마세요.
+S3 같은 곳에 두려면 [파일 저장소](storage.md)를 보세요. 올라온 파일은 `Store('public/photos')`로 `storage/app` 아래에 새 이름으로 저장합니다. `storage:link` 명령을 한 번 실행하면 `public`에 저장한 파일을 브라우저에서 볼 수 있습니다. `ClientName`은 브라우저가 보낸 이름이므로 파일 이름으로 쓰지 마세요.
 
 ## 응답
 
@@ -106,6 +126,8 @@ Result := RedirectRoute('home').WithFlash('status', '저장했습니다.');
 ## 미들웨어
 
 컨트롤러보다 먼저 실행되고, 대신 답할 수도 있습니다.
+
+로그인에 쓰는 것은 들어 있습니다([로그인과 권한](auth.md)). 직접 만들 때는 이렇게 합니다.
 
 ```pascal
 function MemberOnly(Request: TRequest; const Next: TNext): TResponse;
@@ -132,7 +154,7 @@ Request.Session.Regenerate;
 ```
 
 - `Pull`은 읽고 지웁니다. `Flash`는 다음 요청까지만 둡니다. `Flush`는 모두 지웁니다.
-- 로그인할 때는 `Regenerate`를 불러 세션 번호를 바꾸세요.
+- 직접 만든 로그인에서는 `Regenerate`를 불러 세션 번호를 바꾸세요. `Auth`는 저절로 바꿉니다.
 - 값은 `storage/sessions`에 있고, 브라우저에는 번호만 갑니다.
 
 `GET`이 아닌 폼에는 `@csrf`가 있어야 합니다([뷰](views.md#폼)).

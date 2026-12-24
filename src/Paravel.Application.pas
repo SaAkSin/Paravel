@@ -45,9 +45,15 @@ procedure RegisterRoutes(Routes: TProcedure); overload;
 procedure RegisterRoutes(Routes: TProcedure; First: Boolean); overload;
 { The program can add commands of its own. }
 procedure RegisterCommand(const Name, Description: string; Command: TCommand);
+{ The value of --name=value in the arguments of a command, or Default }
+function Option(const Args: TStringArray; const Name, Default: string): string;
+{ Whether --name is there }
+function HasOption(const Args: TStringArray; const Name: string): Boolean;
+{ Writes a line for whoever has called the command }
+procedure Say(const Text: string);
 { Finds the directory of the project: the one with resources/views or .env }
 procedure FindBase;
-{ Writes a line into storage/logs/paravel.log }
+{ The same as Logger.Write of Paravel.Logging }
 procedure Log(const Text: string; const Level: string = 'info');
 
 var
@@ -59,7 +65,8 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
-  Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup;
+  Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
+  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging;
 
 type
   TNamedCommand = record
@@ -69,7 +76,7 @@ type
 
 const
   { With the most important ones first }
-  OwnCommands: array[0..10, 0..1] of string = (
+  OwnCommands: array[0..11, 0..1] of string = (
     ('serve', 'Start the web server: --host=127.0.0.1 --port=8000'),
     ('migrate', 'Run the migrations that have not run: --seed'),
     ('migrate:rollback', 'Undo the last migrations: --step=1'),
@@ -77,6 +84,7 @@ const
     ('migrate:status', 'Show which migrations have run'),
     ('db:seed', 'Run the seeders'),
     ('route:list', 'Show all routes'),
+    ('key:generate', 'Write a new APP_KEY into .env: --show --force'),
     ('storage:link', 'Make public/storage lead to storage/app/public'),
     ('session:clear', 'Delete all sessions'),
     ('vite:install', 'Add the files that Vite needs for CSS and JavaScript'),
@@ -85,7 +93,7 @@ const
 var
   Commands: array of TNamedCommand;
   RouteLists: array of TProcedure;
-  OutputLock, LogLock, TraceLock: TRTLCriticalSection;
+  OutputLock, TraceLock: TRTLCriticalSection;
   RoutesReady: Boolean = False;
 
 threadvar
@@ -131,28 +139,8 @@ begin
 end;
 
 procedure Log(const Text, Level: string);
-var
-  Line, Name: string;
-  Handle: THandle;
 begin
-  Line := '[' + DateTimeText(Now) + '] ' + Level + ': ' + Text + LineEnding;
-  Name := BasePath('storage/logs/paravel.log');
-  EnterCriticalSection(LogLock);
-  try
-    ForceDirectories(ExtractFileDir(Name));
-    if FileExists(Name) then
-      Handle := FileOpen(Name, fmOpenWrite or fmShareDenyNone)
-    else
-      Handle := FileCreate(Name);
-    if Handle <> THandle(-1) then
-    begin
-      FileSeek(Handle, 0, fsFromEnd);
-      FileWrite(Handle, Line[1], Length(Line));
-      FileClose(Handle);
-    end;
-  finally
-    LeaveCriticalSection(LogLock);
-  end;
+  Logger.Write(Level, Text);
 end;
 
 procedure RememberStatement(const Sql: string; Milliseconds: Integer);
@@ -437,6 +425,8 @@ begin
         Response := PublicFile(Request);
         Static := Response <> nil;
         if Response = nil then
+          Response := CorsPreflight(Request);
+        if Response = nil then
           Response := Dispatch(Request);
         { Views read from the database as well. }
         Response.Prepare;
@@ -449,8 +439,13 @@ begin
           else
             Response := ErrorResponse(E, Request);
       end;
-      if (Request <> nil) and Request.HasSession then
-        AddCookie(Request, Response);
+      if Request <> nil then
+      begin
+        Request.SendQueuedCookies(Response);
+        if Request.HasSession then
+          AddCookie(Request, Response);
+        AddCorsHeaders(Request, Response);
+      end;
       Response.SendTo(Reply);
     except
       { An error while an error was shown, such as a full disk }
@@ -471,6 +466,8 @@ begin
       DB.Disconnect;
     end;
     ClearRequestShare;
+    Logger.ClearShared;
+    Lang.SetLocale('');
     SetCurrentRequest(nil);
     Statements := nil;
     Scope.Free;
@@ -482,7 +479,6 @@ end;
 
 { Commands }
 
-{ The value of --name=value, or Default }
 function Option(const Args: TStringArray; const Name, Default: string): string;
 var
   I: Integer;
@@ -635,6 +631,45 @@ begin
   Say(Format('%d sessions deleted.', [Count]));
 end;
 
+procedure KeyGenerate(const Args: TStringArray);
+var
+  Key, Name, Text: string;
+  Lines: TStringList;
+  I, At: Integer;
+begin
+  Key := Crypt.NewKey;
+  if HasOption(Args, 'show') then
+  begin
+    Say(Key);
+    Exit;
+  end;
+  { Everything that was encrypted with the old key would be lost. }
+  if (Env('APP_KEY') <> '') and not HasOption(Args, 'force') then
+    raise EParavel.Create('.env has an APP_KEY already. What was encrypted with it cannot be ' +
+      'read with another one. Add --force to replace it anyway.');
+  Name := BasePath('.env');
+  Text := '';
+  if FileExists(Name) then
+    Text := ReadFileText(Name);
+  Lines := TStringList.Create;
+  try
+    Lines.LineBreak := #10;
+    Lines.Text := Text;
+    At := -1;
+    for I := 0 to Lines.Count - 1 do
+      if StartsWith('APP_KEY=', Trim(Lines[I])) then
+        At := I;
+    if At < 0 then
+      Lines.Add('APP_KEY=' + Key)
+    else
+      Lines[At] := 'APP_KEY=' + Key;
+    WriteFileText(Name, Lines.Text);
+  finally
+    Lines.Free;
+  end;
+  Say('APP_KEY is in .env now.');
+end;
+
 procedure ViteInstall;
 var
   Line: string;
@@ -775,6 +810,8 @@ begin
   end
   else if Name = 'route:list' then
     RouteList(Args)
+  else if Name = 'key:generate' then
+    KeyGenerate(Args)
   else if Name = 'storage:link' then
     StorageLink
   else if Name = 'session:clear' then
@@ -858,9 +895,24 @@ begin
   end;
 end;
 
+{ locale:en,ko chooses one of these languages: the one in the session as locale, or the one
+  that the browser asks for, or the first one. }
+function ChooseLocale(Request: TRequest; const Next: TNext): TResponse;
+var
+  Wanted: string;
+begin
+  Wanted := '';
+  if not Request.Stateless then
+    Wanted := Request.Session['locale'].AsString;
+  if (Wanted = '') or (IndexStr(Wanted, Next.Args) < 0) then
+    Wanted := Request.PreferredLanguage(Next.Args);
+  Lang.SetLocale(Wanted);
+  Result := Next.Call(Request);
+end;
+
 initialization
+  RegisterMiddleware('locale', ChooseLocale);
   InitCriticalSection(OutputLock);
-  InitCriticalSection(LogLock);
   InitCriticalSection(TraceLock);
   SetTextCodePage(Output, CP_UTF8);
   Application := TWebApplication.Create;

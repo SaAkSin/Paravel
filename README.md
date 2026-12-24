@@ -12,7 +12,7 @@ Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레�
 
 ## 설치
 
-Free Pascal 3.2.4가 필요합니다. SQLite를 쓰려면 SQLite 라이브러리가, MySQL을 쓰려면 MySQL 클라이언트 라이브러리가 있어야 합니다. macOS에는 SQLite가 들어 있습니다.
+Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다.
 
 저장소를 받아 예제 `Notes`를 빌드합니다.
 
@@ -66,10 +66,15 @@ Result := View('posts.index', ['posts', Posts]);
 | --- | --- |
 | 내 프로젝트를 처음부터 만들기 | [새 프로젝트 만들기](docs/getting-started.md) |
 | 주소를 정하고 요청에 답하기 | [라우트와 컨트롤러](docs/routing.md), [입력 검사](docs/validation.md) |
-| 화면 만들기 | [뷰](docs/views.md) |
+| 로그인과 권한 | [로그인과 권한](docs/auth.md) |
+| 화면 만들기 | [뷰](docs/views.md), [여러 언어](docs/localization.md) |
 | JavaScript 없이 움직이는 화면 만들기 | [Livewire](docs/livewire.md) |
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
 | 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
+| 다른 프로그램에 API 내주기 | [API](docs/api.md) |
+| 파일을 두고 S3에 올리기 | [파일 저장소](docs/storage.md) |
+| 메일, 뒤로 미루는 일, 정해진 시간의 일 | [메일](docs/mail.md), [큐, 이벤트, 스케줄](docs/queue.md) |
+| 다른 서버의 API 쓰기, 값을 얼마 동안 두기 | [다른 서버에 요청하기](docs/http-client.md), [캐시와 잠금](docs/cache.md) |
 | 프로젝트의 테스트를 쓰고 실행하기 | [테스트](docs/testing.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
@@ -94,8 +99,12 @@ tests/run.sh
     * 추가: Livewire 컴포넌트와 예제 Todos
     * 추가: `tests/Unit`과 `tests/Feature`의 테스트
     * 추가: Vite, `ASSET_URL`, 정적 파일의 캐시 헤더
+    * 추가: 로그인, 정책, 해시와 암호화, 서명된 주소, CORS
+    * 추가: 캐시, 큐, 이벤트, 스케줄, 메일, HTTP 클라이언트, 로그 채널
+    * 추가: PostgreSQL, 접속 여러 개, 다형 관계, 값의 변환, 관찰자, 팩토리
+    * 추가: 폼 요청, API 토큰과 리소스, 파일 저장소와 S3, 여러 언어
 
-아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS
+아직 없는 것: 웹소켓, HTTPS, Redis, 알림(Notification), 소셜 로그인
 
 ## 정보
 

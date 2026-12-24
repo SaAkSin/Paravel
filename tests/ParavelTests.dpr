@@ -2,12 +2,13 @@
 program ParavelTests;
 
 uses
-  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, Paravel.Support,
-  Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
+  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
+  ServiceTests, ModelTests, ValidationTests, ApiTests,
+  Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
 var
-  WorkDir: string;
+  WorkDir, Driver: string;
 
 { Models }
 
@@ -492,19 +493,49 @@ begin
   ForceDirectories(WorkDir + 'site');
   SetBasePath(WorkDir + 'site');
   SetEnv('APP_ENV', 'testing');
-  SetEnv('DB_DATABASE', WorkDir + 'site/test.sqlite');
+  { TEST_DB=mysql or TEST_DB=pgsql runs them there, in the database that the variables DB_...
+    name. It loses all its tables. }
+  Driver := GetEnvironmentVariable('TEST_DB');
+  if Driver = '' then
+    SetEnv('DB_DATABASE', WorkDir + 'site/test.sqlite')
+  else
+  begin
+    SetEnv('DB_CONNECTION', Driver);
+    DropAllTables;
+  end;
   RegisterMigration('2026_01_01_000000_create_tables', TCreateTables);
   { The first request makes the list of routes. }
   RegisterMiddleware('guard', Guard);
   RegisterRoutes(Routes);
   Run('database', TestDatabase);
-  Run('changes', TestChanges);
+  if Driver = '' then
+    Run('changes', TestChanges);
+  Run('relations', TestRelations);
+  Run('models', TestModels);
+  Run('queries', TestQueries);
+  Run('connections', TestConnections);
+  Run('languages', TestLanguages);
+  Run('validation', TestValidation);
+  Run('storage', TestStorage);
+  Run('factories', TestFactories);
+  Run('tokens', TestTokens);
+  Run('resources', TestResources);
   Run('views', TestViews);
   Run('requests', TestRequests);
   Run('livewire', TestLivewire);
   Run('vite', TestVite);
+  Run('crypto', TestCrypto);
+  Run('auth', TestAuth);
+  Run('cache', TestCache);
+  Run('log', TestLog);
+  Run('http', TestHttp);
+  Run('queue', TestQueue);
+  Run('mail', TestMail);
+  Run('schedule', TestSchedule);
+  Run('accounts', TestAccounts);
   { Last, because it needs a database of its own }
-  Run('testing', TestTesting);
+  if Driver = '' then
+    Run('testing', TestTesting);
   WriteLn(Checks, ' checks, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);
