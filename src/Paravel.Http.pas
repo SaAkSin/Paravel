@@ -185,6 +185,28 @@ type
     property Values[const Name: string]: TData read GetInput; default;
   end;
 
+  { Where a stream writes to }
+  TOutput = class(TDataObject)
+  private
+    FReply: TServerReply;
+    FHasEvents: Boolean;
+    FLast: QWord;
+  public
+    { False when the browser has gone, so that the work can end. The same for the others }
+    function Write(const Text: string): Boolean;
+    function WriteLine(const Text: string = ''): Boolean;
+    { For EventStream. A map or a list becomes JSON. A browser that comes back says the last Id in
+      the header Last-Event-ID. }
+    function Event(const Data: TData; const Name: string = ''; const Id: string = ''): Boolean;
+    { Waits, but not longer than the browser is there. An EventStream says now and then that it
+      is alive, because what is between it and the browser may close a silent connection. }
+    function Wait(Milliseconds: Integer): Boolean;
+    function IsOpen: Boolean;
+  end;
+
+  TStreamProc = procedure(Output: TOutput);
+  TStreamMethod = procedure(Output: TOutput) of object;
+
   TResponse = class(TDataObject)
   private
     FStatus: Integer;
@@ -192,6 +214,9 @@ type
     FData: TData;
     FHeaders: THeaders;
     FFileStart, FFileSize: Int64;
+    FStreamProc: TStreamProc;
+    FStreamMethod: TStreamMethod;
+    FUpgrade: TSocketHandler;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -214,6 +239,9 @@ type
     { Renders the view }
     procedure Prepare;
     procedure SendTo(Reply: TServerReply);
+    { Whether the body is written by a function, which RunStream calls after SendTo }
+    function IsStream: Boolean;
+    procedure RunStream(Reply: TServerReply);
     property Status: Integer read FStatus write FStatus;
     property Content: string read FContent write FContent;
     property Headers: THeaders read FHeaders;
@@ -232,6 +260,30 @@ function Json(const Data: TData; Status: Integer = 200): TResponse;
 function HtmlText(const Text: string; Status: Integer = 200): TResponse;
 function PlainText(const Text: string; Status: Integer = 200): TResponse;
 function NoContent: TResponse;
+{ Sends each part as soon as it is written, for what takes long or does not fit into the memory:
+
+    procedure Export(Output: TOutput);
+    begin
+      for Row in Rows do
+        if not Output.WriteLine(Row) then Exit;
+    end;
+
+    Result := Stream(Export, 'text/csv; charset=utf-8');
+
+  CurrentRequest is there as before. Changes of the session are lost, because it was saved
+  before the head was sent. }
+function Stream(Proc: TStreamProc; const ContentType: string = 'text/plain; charset=utf-8'):
+  TResponse; overload;
+function Stream(Method: TStreamMethod; const ContentType: string = 'text/plain; charset=utf-8'):
+  TResponse; overload;
+{ For new EventSource('/address') in a browser. Write with Output.Event. }
+function EventStream(Proc: TStreamProc): TResponse; overload;
+function EventStream(Method: TStreamMethod): TResponse; overload;
+{ Saves it as a file with this name }
+function StreamDownload(Proc: TStreamProc; const Name: string): TResponse; overload;
+function StreamDownload(Method: TStreamMethod; const Name: string): TResponse; overload;
+{ Makes a websocket of the connection, for new WebSocket('ws://...') in a browser }
+function UpgradeSocket(Request: TRequest; Handler: TSocketHandler): TResponse;
 function Redirect(const Url: string; Status: Integer = 302): TResponse;
 { To the page that this request came from }
 function Back(const Default: string = '/'): TResponse;
@@ -244,6 +296,9 @@ procedure Abort(Status: Integer; const Text: string = '');
 { The request of this thread, or nil }
 function CurrentRequest: TRequest;
 procedure SetCurrentRequest(Value: TRequest);
+{ Where the answer for this thread goes. For parts that write before there is a TResponse }
+function CurrentReply: TServerReply;
+procedure SetCurrentReply(Value: TServerReply);
 { $errors and $request for the views of this request }
 procedure ShareForViews;
 
@@ -273,10 +328,11 @@ function AddressWith(const Name, Value: string): string;
 implementation
 
 uses
-  StrUtils, DateUtils, Math, Paravel.View, Paravel.Crypto;
+  StrUtils, DateUtils, Math, sha1, Paravel.View, Paravel.Crypto;
 
 threadvar
   Current: TRequest;
+  CurrentAnswer: TServerReply;
 
 const
   { More fields than this are an attack. }
@@ -351,6 +407,29 @@ end;
 procedure SetCurrentRequest(Value: TRequest);
 begin
   Current := Value;
+end;
+
+function CurrentReply: TServerReply;
+begin
+  Result := CurrentAnswer;
+end;
+
+procedure SetCurrentReply(Value: TServerReply);
+begin
+  CurrentAnswer := Value;
+end;
+
+{ Content-Disposition for a file with this name }
+function AttachmentHeader(const Name: string): string;
+var
+  Plain: string;
+  I: Integer;
+begin
+  Plain := Name;
+  for I := 1 to Length(Plain) do
+    if not (Plain[I] in [' '..'~']) or (Plain[I] in ['"', '\', '/']) then
+      Plain[I] := '_';
+  Result := 'attachment; filename="' + Plain + '"; filename*=UTF-8''''' + UrlEncode(Name);
 end;
 
 { EHttp }
@@ -1400,6 +1479,83 @@ begin
   Reply.FileName := FFileName;
   Reply.FileStart := FFileStart;
   Reply.FileSize := FFileSize;
+  Reply.Upgrade := FUpgrade;
+end;
+
+function TResponse.IsStream: Boolean;
+begin
+  Result := Assigned(FStreamProc) or Assigned(FStreamMethod);
+end;
+
+procedure TResponse.RunStream(Reply: TServerReply);
+var
+  Output: TOutput;
+begin
+  Output := TOutput.Create;
+  Output.FReply := Reply;
+  Output.FHasEvents := FHeaders['Content-Type'] = 'text/event-stream';
+  if Assigned(FStreamProc) then
+    FStreamProc(Output)
+  else if Assigned(FStreamMethod) then
+    FStreamMethod(Output);
+end;
+
+{ TOutput }
+
+function TOutput.IsOpen: Boolean;
+begin
+  Result := FReply.IsOpen;
+end;
+
+function TOutput.Write(const Text: string): Boolean;
+begin
+  Result := FReply.Write(Text);
+  FLast := GetTickCount64;
+end;
+
+function TOutput.WriteLine(const Text: string): Boolean;
+begin
+  Result := Write(Text + #10);
+end;
+
+function TOutput.Event(const Data: TData; const Name, Id: string): Boolean;
+var
+  Text, Line: string;
+begin
+  for Line in [Name, Id] do
+    if (Pos(#10, Line) > 0) or (Pos(#13, Line) > 0) then
+      raise EParavel.Create('The name and the id of an event are one line.');
+  Text := '';
+  if Name <> '' then
+    Text := 'event: ' + Name + #10;
+  if Id <> '' then
+    Text := Text + 'id: ' + Id + #10;
+  if Data.Kind in [dkList, dkMap, dkObject] then
+    Text := Text + 'data: ' + ToJson(Data) + #10
+  else
+    { A line break would end the field, and the browser puts it back between two of them. }
+    for Line in SplitText(StringReplace(StringReplace(Data.AsString, #13#10, #10, [rfReplaceAll]),
+      #13, #10, [rfReplaceAll]), #10) do
+      Text := Text + 'data: ' + Line + #10;
+  Result := Write(Text + #10);
+end;
+
+function TOutput.Wait(Milliseconds: Integer): Boolean;
+var
+  Until_: QWord;
+  Left: Int64;
+begin
+  Until_ := GetTickCount64 + QWord(Max(Milliseconds, 0));
+  repeat
+    if not IsOpen then Exit(False);
+    Left := Int64(Until_) - Int64(GetTickCount64);
+    if Left <= 0 then Break;
+    { A line with a colon at its beginning is a comment. }
+    if FHasEvents and (GetTickCount64 > FLast + 15000) and not Write(':'#10#10) then
+      Exit(False);
+    Sleep(Min(Left, 100));
+  until False;
+  Result := True;
 end;
 
 { Making them }
@@ -1436,6 +1592,72 @@ function PlainText(const Text: string; Status: Integer): TResponse;
 begin
   Result := HtmlText(Text, Status);
   Result.WithType('text/plain; charset=utf-8');
+end;
+
+function StreamOf(Proc: TStreamProc; Method: TStreamMethod; const ContentType: string): TResponse;
+begin
+  Result := TResponse.Create;
+  Result.WithType(ContentType);
+  Result.WithHeader('Cache-Control', 'no-cache');
+  { nginx would keep it until all of it is there. }
+  Result.WithHeader('X-Accel-Buffering', 'no');
+  Result.FStreamProc := Proc;
+  Result.FStreamMethod := Method;
+end;
+
+function Stream(Proc: TStreamProc; const ContentType: string): TResponse;
+begin
+  Result := StreamOf(Proc, nil, ContentType);
+end;
+
+function Stream(Method: TStreamMethod; const ContentType: string): TResponse;
+begin
+  Result := StreamOf(nil, Method, ContentType);
+end;
+
+function EventStream(Proc: TStreamProc): TResponse;
+begin
+  Result := StreamOf(Proc, nil, 'text/event-stream');
+end;
+
+function EventStream(Method: TStreamMethod): TResponse;
+begin
+  Result := StreamOf(nil, Method, 'text/event-stream');
+end;
+
+function StreamDownload(Proc: TStreamProc; const Name: string): TResponse;
+begin
+  Result := StreamOf(Proc, nil, ContentTypeOf(Name));
+  Result.WithHeader('Content-Disposition', AttachmentHeader(Name));
+end;
+
+function StreamDownload(Method: TStreamMethod; const Name: string): TResponse;
+begin
+  Result := StreamOf(nil, Method, ContentTypeOf(Name));
+  Result.WithHeader('Content-Disposition', AttachmentHeader(Name));
+end;
+
+function UpgradeSocket(Request: TRequest; Handler: TSocketHandler): TResponse;
+var
+  Key: string;
+  Digest: TSHA1Digest;
+  Bytes: string;
+begin
+  Key := Request.Header('Sec-WebSocket-Key');
+  if not SameText(Request.Header('Upgrade'), 'websocket') or
+    (Pos('upgrade', LowerCase(Request.Header('Connection'))) = 0) then
+    raise EHttp.Create(426, 'This address is for websockets.');
+  if (Request.Header('Sec-WebSocket-Version') <> '13') or (Length(FromBase64(Key)) <> 16) then
+    raise EHttp.Create(400);
+  { The standard has this text in it. }
+  Digest := SHA1String(Key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11');
+  SetLength(Bytes, SizeOf(Digest));
+  Move(Digest, Bytes[1], SizeOf(Digest));
+  Result := TResponse.Create;
+  Result.Status := 101;
+  Result.WithHeader('Upgrade', 'websocket');
+  Result.WithHeader('Sec-WebSocket-Accept', ToBase64(Bytes));
+  Result.FUpgrade := Handler;
 end;
 
 function NoContent: TResponse;
@@ -1548,19 +1770,13 @@ end;
 
 function Download(const FileName, Name: string): TResponse;
 var
-  Title, Plain: string;
-  I: Integer;
+  Title: string;
 begin
   Result := SendFile(FileName);
   Title := Name;
   if Title = '' then
     Title := ExtractFileName(FileName);
-  Plain := Title;
-  for I := 1 to Length(Plain) do
-    if not (Plain[I] in [' '..'~']) or (Plain[I] in ['"', '\', '/']) then
-      Plain[I] := '_';
-  Result.WithHeader('Content-Disposition', 'attachment; filename="' + Plain +
-    '"; filename*=UTF-8''''' + UrlEncode(Title));
+  Result.WithHeader('Content-Disposition', AttachmentHeader(Title));
 end;
 
 function FullAddress(const Path: string): string;

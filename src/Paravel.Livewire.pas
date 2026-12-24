@@ -179,6 +179,12 @@ type
     procedure Js(const Expression: string);
     { The page stays as it is in this request. }
     procedure SkipRender;
+    { Shows a text in the tag with wire:stream="name" while the action still runs. It goes behind
+      what is there, or takes its place with Replace. What stays afterwards is what the view
+      shows. False when the browser has gone }
+    function Stream(const Name, Text: string; Replace: Boolean = False): Boolean;
+    { The same with HTML. Never put input into it without EscapeHtml. }
+    function StreamHtml(const Name, Html: string; Replace: Boolean = False): Boolean;
     { For Paginate: after a search, for example }
     procedure ResetPage;
     procedure SetPage(Page: Integer);
@@ -213,7 +219,8 @@ function LivewirePayload(const Snapshot, Token: string; const Updates: TData;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.View,
+  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.Server,
+  Paravel.View,
   Paravel.Model, Paravel.Application, Paravel.LivewireScript;
 
 const
@@ -1000,6 +1007,62 @@ begin
   Item['expression'] := Expression;
   Item['params'] := TData.List;
   FCalls.Add(Item);
+end;
+
+{ JSON without any character outside of ASCII. The script of the browser reads the stream in
+  pieces that can end in the middle of a character. }
+function AsciiJson(const Data: TData): string;
+var
+  Text: UnicodeString;
+  I: Integer;
+begin
+  Text := UTF8Decode(ToJson(Data));
+  Result := '';
+  for I := 1 to Length(Text) do
+    if Ord(Text[I]) < 127 then
+      Result := Result + Chr(Ord(Text[I]))
+    else
+      Result := Result + '\u' + LowerCase(IntToHex(Ord(Text[I]), 4));
+end;
+
+function TLivewireComponent.StreamHtml(const Name, Html: string; Replace: Boolean): Boolean;
+var
+  Reply: TServerReply;
+  Body, Data: TData;
+begin
+  Reply := CurrentReply;
+  { In the first request there is no page yet. }
+  if (Reply = nil) or FMounting then Exit(True);
+  if not Reply.Begun then
+  begin
+    Reply.Status := 200;
+    Reply.Headers['Content-Type'] := 'text/event-stream';
+    Reply.Headers['Cache-Control'] := 'no-cache';
+    Reply.Headers['X-Accel-Buffering'] := 'no';
+    Reply.Headers['X-Livewire-Stream'] := '1';
+    { Without one, everything comes at the end. }
+    if not Reply.BeginStream then Exit(True);
+  end;
+  Body := TData.Map;
+  Body['id'] := FId;
+  Body['type'] := 'directive';
+  Body['name'] := Name;
+  Body['content'] := Html;
+  if Replace then
+    Body['mode'] := 'replace'
+  else
+    Body['mode'] := 'default';
+  { The script finds the pieces by how they begin and end. }
+  Data := TData.Map;
+  Data['stream'] := True;
+  Data['body'] := Body;
+  Data['endStream'] := True;
+  Result := Reply.Write(AsciiJson(Data));
+end;
+
+function TLivewireComponent.Stream(const Name, Text: string; Replace: Boolean): Boolean;
+begin
+  Result := StreamHtml(Name, EscapeHtml(Text), Replace);
 end;
 
 procedure TLivewireComponent.SkipRender;

@@ -35,10 +35,14 @@ type
       const Cookies: string = ''; const Headers: string = ''): TServerReply;
     { Handle does not write a line for each request. }
     property Quiet: Boolean read FQuiet write FQuiet;
+    { The server of this program, or nil in another command }
+    property Server: TWebServer read FServer write FServer;
     function IsProduction: Boolean;
     function IsDebug: Boolean;
   end;
 
+{ The whole way of a request, for a TWebServer }
+procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 { Called when the program starts, so that errors in it can be shown }
 procedure RegisterRoutes(Routes: TProcedure); overload;
 { First: before those of the program, which may have one for every address }
@@ -433,6 +437,30 @@ begin
 end;
 
 { One request, from the bytes to the bytes }
+{ Everything around it is as in the request itself, also the connection to the database. An
+  error can no longer become a page, because the head has been sent. }
+procedure RunStream(Request: TRequest; Response: TResponse; Reply: TServerReply);
+begin
+  if not Reply.BeginStream then
+  begin
+    { Too many of them }
+    Response := PlainPage(503, StatusText(503));
+    Response.WithHeader('Retry-After', '5');
+    Response.SendTo(Reply);
+    Exit;
+  end;
+  if Request.IsMethod('HEAD') then Exit;
+  try
+    Response.RunStream(Reply);
+  except
+    on E: Exception do
+    begin
+      ErrorResponse(E, Request);
+      Reply.Broken := True;
+    end;
+  end;
+end;
+
 procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 var
   Scope: TScope;
@@ -444,6 +472,7 @@ begin
   Start := GetTickCount64;
   Static := False;
   Statements := nil;
+  SetCurrentReply(Reply);
   Scope := TScope.Create;
   try
     Request := nil;
@@ -482,12 +511,21 @@ begin
         end;
         AddCorsHeaders(Request, Response);
       end;
-      Response.SendTo(Reply);
+      if Reply.Begun then
+        { A component of Livewire has streamed something already. }
+        Reply.Write(Response.Content)
+      else
+      begin
+        Response.SendTo(Reply);
+        if Response.IsStream then
+          RunStream(Request, Response, Reply);
+      end;
     except
       { An error while an error was shown, such as a full disk }
       on E: Exception do
       begin
         Say('  ' + E.ClassName + ': ' + E.Message);
+        Reply.Broken := True;
         Reply.Status := 500;
         Reply.FileName := '';
         Reply.Headers['Content-Type'] := 'text/plain; charset=utf-8';
@@ -505,6 +543,7 @@ begin
     Logger.ClearShared;
     Lang.SetLocale('');
     SetCurrentRequest(nil);
+    SetCurrentReply(nil);
     Statements := nil;
     Scope.Free;
   end;
@@ -790,6 +829,7 @@ begin
   try
     FServer.WorkerCount := EnsureRange(Env('SERVER_WORKERS', 8), 1, 256);
     FServer.BodyLimit := Int64(EnsureRange(Env('SERVER_BODY_LIMIT', 32), 1, 1024)) * 1024 * 1024;
+    FServer.StreamLimit := EnsureRange(Env('SERVER_STREAMS', 200), 1, 10000);
     FServer.OnThreadEnd := CloseDatabase;
     for I := 1 to Tries do
       try
