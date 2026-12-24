@@ -104,6 +104,8 @@ examples/Notes/tests/bin/NotesTests
 | `Get`, `Post`, `Put`, `Patch`, `Delete` | 폼처럼 보냅니다. 값은 `['이름', 값, ...]`으로 적습니다. |
 | `GetJson`, `PostJson`, `PutJson`, `PatchJson`, `DeleteJson` | JSON으로 보내고 받습니다. |
 | `WithSession(['user', 5])` | 세션에 값을 미리 넣습니다. |
+| `ActingAs(User)` | 이 사용자가 로그인한 것으로 합니다. |
+| `ActingWithToken(User, ['posts:read'])` | API에 이 사용자의 [토큰](api.md#토큰)으로 요청합니다. |
 | `WithHeader`, `WithCookie` | 그 테스트의 다음 요청부터 모두 붙입니다. |
 | `FollowingRedirects` | 다음 요청 하나는 이동하는 곳까지 따라갑니다. |
 
@@ -129,7 +131,48 @@ Vite를 쓰는 페이지도 빌드 없이 시험할 수 있습니다. 매니페�
 
 `SetUp`에서 `RefreshDatabase`를 부르면 처음에 마이그레이션을 실행하고, 테스트가 끝날 때마다 쓴 것을 되돌립니다. `Seed`는 시더를 실행합니다. `AssertDatabaseHas`, `AssertDatabaseMissing`, `AssertDatabaseCount`로 테이블을 확인합니다.
 
-MySQL로 시험하려면 `.env.testing`에 적습니다. `RefreshDatabase`는 그 데이터베이스의 테이블을 모두 지우고 새로 만드므로 테스트에만 쓰는 것이어야 합니다. `.env`와 같은 데이터베이스를 적으면 지우지 않고 테스트가 실패합니다.
+MySQL이나 PostgreSQL로 시험하려면 `.env.testing`에 적습니다. `RefreshDatabase`는 그 데이터베이스의 테이블을 모두 지우고 새로 만드므로 테스트에만 쓰는 것이어야 합니다. `.env`와 같은 데이터베이스를 적으면 지우지 않고 테스트가 실패합니다.
+
+## 팩토리
+
+그럴듯한 값이 든 모델을 만듭니다. 시더에서도 쓸 수 있습니다. `Paravel.Factory`를 씁니다.
+
+```pascal
+type
+  TPostFactory = class(TFactory<TPost>)
+  protected
+    function Definition: TData; override;
+  end;
+
+function TPostFactory.Definition: TData;
+begin
+  Result := Pairs(['title', Fake.Sentence, 'user_id', TUserFactory.Create]);
+end;
+```
+
+```pascal
+Post := TPostFactory.Create.State(['votes', 5]).Save;
+Posts := TPostFactory.Create.ForModel('user', User).SaveMany(10);
+User := TUserFactory.Create.Has('posts', TPostFactory.Create, 3).Save;
+```
+
+- 값에 다른 팩토리를 적으면 필요할 때 그 모델을 먼저 만듭니다.
+- `Make`는 데이터베이스에 넣지 않습니다. `Sequence`는 값을 차례로 돌려 씁니다.
+- `Fake`에는 `Name`, `Email`, `Phone`, `Address`, `Sentence`, `Paragraph`, `Number`, `PastDate` 등이 있습니다. `APP_LOCALE=ko`이면 이름과 주소가 한국어입니다.
+
+## 보내지 않고 확인하기
+
+테스트에서는 메일을 보내지 않고, 큐의 일은 바로 실행합니다. 가짜로 바꾸면 하지 않고 적어만 둡니다. 테스트가 끝나면 원래대로 돌아옵니다.
+
+| 준비 | 확인 |
+| --- | --- |
+| 필요 없음 | `AssertMailSent('TWelcome', 'kim@example.com')`, `AssertNothingMailed` |
+| `Queue.Fake` | `AssertPushed(TSendReport)`, `AssertNothingPushed` |
+| `Event.Fake` | `AssertDispatched(TOrderShipped)` |
+| `Http.Fake('api.example.com/*', Pairs(['id', 5]))` | `AssertHttpSent('*/orders', 'POST')`, `AssertNothingHttpSent` |
+| `Storage.Fake('s3')` | `Storage.Disk('s3').Exists('a.jpg')` |
+
+로그인은 `AssertAuthenticated`와 `AssertGuest`로 봅니다.
 
 ## 아직 없는 것
 

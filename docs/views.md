@@ -86,7 +86,8 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 | CSS와 JavaScript | `@vite`, `@viteReactRefresh`([설명](assets.md)) |
 | 폼과 태그 | `@csrf`, `@method`, `@error`, `@checked`, `@selected`, `@disabled`, `@readonly`, `@required`, `@class`, `@style` |
 | Livewire | `@livewire`, `@script`, `@entangle`, `@this`, `@persist`, `@teleport`, `@livewireStyles`, `@livewireScripts`. [Livewire](livewire.md)를 보세요. |
-| 그 밖 | `@json`, `@js`, `@session`, `@lang`, `@dump`, `@verbatim` |
+| 로그인과 권한 | `@auth`, `@guest`, `@can`, `@cannot`, `@canany`([설명](auth.md)) |
+| 그 밖 | `@json`, `@choice`, `@js`, `@session`, `@lang`, `@dump`, `@verbatim` |
 
 ## 함수
 
@@ -97,7 +98,7 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 | 글 | `strlen`, `strtoupper`, `strtolower`, `ucfirst`, `ucwords`, `trim`, `str_replace`, `substr`, `str_repeat`, `str_contains`, `nl2br`, `e`, `Str::limit`, `Str::slug`, `Str::plural`, `Str::title` |
 | 숫자와 날짜 | `number_format`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `date`, `now` |
 | 목록 | `count`, `implode`, `explode`, `in_array`, `array_keys`, `array_values`, `range` |
-| 그 밖 | `env`, `json_encode`, `is_null`, `__` |
+| 그 밖 | `env`, `json_encode`, `is_null`, `__`, `trans_choice`([여러 언어](localization.md)), `auth`, `app` |
 
 함수와 지시어를 더하려면 서버가 시작되기 전에 등록합니다. `ShareView`는 모든 뷰에 변수를 줍니다.
 

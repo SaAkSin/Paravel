@@ -3787,18 +3787,6 @@ begin
 end;
 
 { There are no other languages yet. Views that are ready for them work already. }
-function FnTranslate(const Args: array of TData): TData;
-var
-  I: Integer;
-  Text: string;
-begin
-  Text := Need(Args, 0).AsString;
-  if High(Args) > 0 then
-    for I := 0 to Args[1].Count - 1 do
-      Text := StringReplace(Text, ':' + Args[1].KeyAt(I), Args[1].At(I).AsString, [rfReplaceAll]);
-  Result := Text;
-end;
-
 { asset() is here, so that views without a server can be tried as well. }
 function AssetUrl(const Path: string): string;
 begin
@@ -3870,7 +3858,6 @@ initialization
   RegisterViewFunction('str_contains', FnContains);
   RegisterViewFunction('Str::contains', FnContains);
   RegisterViewFunction('env', FnEnv);
-  RegisterViewFunction('__', FnTranslate);
   RegisterViewFunction('asset', FnAsset);
 
 finalization
