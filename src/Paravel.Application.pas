@@ -15,10 +15,13 @@ uses
 
 type
   TCommand = procedure(const Args: TStringArray);
+  { An error in a request that became a page with 500 }
+  TErrorEvent = procedure(E: Exception);
 
   TWebApplication = class
   private
     FServer: TWebServer;
+    FQuiet: Boolean;
     procedure Serve(const Args: TStringArray);
     procedure ShowHelp;
   public
@@ -30,6 +33,8 @@ type
     function Handle(const Method, Target: string; const Body: string = '';
       const ContentType: string = 'application/x-www-form-urlencoded';
       const Cookies: string = ''; const Headers: string = ''): TServerReply;
+    { Handle does not write a line for each request. }
+    property Quiet: Boolean read FQuiet write FQuiet;
     function IsProduction: Boolean;
     function IsDebug: Boolean;
   end;
@@ -40,11 +45,15 @@ procedure RegisterRoutes(Routes: TProcedure); overload;
 procedure RegisterRoutes(Routes: TProcedure; First: Boolean); overload;
 { The program can add commands of its own. }
 procedure RegisterCommand(const Name, Description: string; Command: TCommand);
+{ Finds the directory of the project: the one with resources/views or .env }
+procedure FindBase;
 { Writes a line into storage/logs/paravel.log }
 procedure Log(const Text: string; const Level: string = 'info');
 
 var
   Application: TWebApplication;
+  { For tests, which show the error and not the page }
+  OnRequestError: TErrorEvent = nil;
 
 implementation
 
@@ -154,8 +163,7 @@ begin
   Statements[High(Statements)] := Format('%d ms  %s', [Milliseconds, Sql]);
 end;
 
-{ The directory of the project: the one with resources or .env. The program can be
-  in it, or in a directory for programs below it. }
+{ The program can be in the directory, or in one for programs below it. }
 procedure FindBase;
 var
   Dir: string;
@@ -334,7 +342,10 @@ begin
   begin
     Trace := TraceOf;
     Log(E.ClassName + ': ' + E.Message + #10 + Trace, 'error');
-    Say('  ' + E.ClassName + ': ' + E.Message);
+    if not Application.Quiet then
+      Say('  ' + E.ClassName + ': ' + E.Message);
+    if Assigned(OnRequestError) then
+      OnRequestError(E);
     if not Application.IsDebug then
       if JsonWanted then
         Result := ErrorJson(Status, StatusText(Status))
@@ -464,7 +475,7 @@ begin
     Statements := nil;
     Scope.Free;
   end;
-  if not Static or (Reply.Status >= 400) then
+  if not Application.Quiet and (not Static or (Reply.Status >= 400)) then
     Say(Format('%s  %s %s  %d  %d ms', [FormatDateTime('hh:nn:ss', Now), Source.Method,
       ShortLine(Source.Target), Reply.Status, GetTickCount64 - Start]));
 end;

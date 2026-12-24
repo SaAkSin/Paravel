@@ -1,0 +1,929 @@
+{ Tests for programs with Paravel, as Laravel has them: tests/Unit for single classes, and
+  tests/Feature for requests, with everything between the route and the database.
+
+    type
+      TNoteTest = class(TFeatureTestCase)
+      protected
+        procedure SetUp; override;
+      published
+        procedure TestANoteCanBeAdded;
+      end;
+
+    procedure TNoteTest.SetUp;
+    begin
+      inherited SetUp;
+      RefreshDatabase;
+    end;
+
+    procedure TNoteTest.TestANoteCanBeAdded;
+    begin
+      Post('/notes', ['body', 'Milk']).AssertRedirect('/');
+      Get('/').AssertOk.AssertSee('Milk');
+      AssertDatabaseHas('notes', ['body', 'Milk']);
+    end;
+
+    initialization
+      RegisterTest(TNoteTest);
+
+  The published methods are the tests. The program of the tests calls RunTests, and
+  Paravel.TestRunner tells what its command line can be.
+
+  Tests never use the database of .env. They have SQLite in memory, or what .env.testing
+  says. }
+unit Paravel.Testing;
+
+{$mode delphi}{$H+}
+{ See Paravel.TestRunner }
+{$stackframes on}
+
+interface
+
+uses
+  Paravel.Application, SysUtils, Classes, fpcunit, Paravel.Support, Paravel.Server,
+  Paravel.TestRunner;
+
+type
+  { For tests/Unit: Check, CheckEquals and so on, as in DUnit. Models and views live until
+    the end of the test. }
+  TTestCase = class(TCheckCase)
+  private
+    FScope: TScope;
+  protected
+    procedure RunBare; override;
+  end;
+  TTestCaseClass = class of TTestCase;
+
+  { What came back. Each check returns the response again, for the next one. }
+  ITestResponse = interface
+    function AssertStatus(Status: Integer): ITestResponse;
+    { 200 }
+    function AssertOk: ITestResponse;
+    { 201 }
+    function AssertCreated: ITestResponse;
+    { 204 }
+    function AssertNoContent: ITestResponse;
+    { 401 }
+    function AssertUnauthorized: ITestResponse;
+    { 403 }
+    function AssertForbidden: ITestResponse;
+    { 404 }
+    function AssertNotFound: ITestResponse;
+    { 422 }
+    function AssertUnprocessable: ITestResponse;
+    { Any 2xx }
+    function AssertSuccessful: ITestResponse;
+    { Leads to another page. Without Target, to any. }
+    function AssertRedirect(const Target: string = ''): ITestResponse;
+    { The text as a reader sees it: AssertSee('a < b') finds a &lt; b. }
+    function AssertSee(const Text: string): ITestResponse;
+    function AssertDontSee(const Text: string): ITestResponse;
+    { With tags }
+    function AssertSeeHtml(const Html: string): ITestResponse;
+    function AssertDontSeeHtml(const Html: string): ITestResponse;
+    function AssertSeeInOrder(const Texts: array of string): ITestResponse;
+    { The value at a place in the JSON: AssertJsonPath('user.name', 'Kim') }
+    function AssertJsonPath(const Path: string; const Value: TData): ITestResponse;
+    { The number of elements at Path, or of all with '' }
+    function AssertJsonCount(Count: Integer; const Path: string = ''): ITestResponse;
+    function AssertHeader(const Name: string; const Value: string = ''): ITestResponse;
+    function AssertSessionHas(const Name: string): ITestResponse; overload;
+    function AssertSessionHas(const Name: string; const Value: TData): ITestResponse; overload;
+    { The fields that were wrong in a form }
+    function AssertSessionHasErrors(const Fields: array of string): ITestResponse;
+    function AssertSessionHasNoErrors: ITestResponse;
+    { The same for JSON }
+    function AssertJsonValidationErrors(const Fields: array of string): ITestResponse;
+    function Status: Integer;
+    function Content: string;
+    function Header(const Name: string): string;
+    function Json(const Path: string = ''): TData;
+    { Writes the page into the output of the test }
+    function Dump: ITestResponse;
+  end;
+
+  { For tests/Feature. Each test is a browser of its own, with cookies and a session. }
+  TFeatureTestCase = class(TTestCase)
+  private
+    FCookies: TStringList;
+    FHeaders, FOnce: string;
+    FFollow: Boolean;
+    function SessionId: string;
+    procedure KeepCookies(Reply: TServerReply);
+    procedure ChangeSession(const Names: array of TData);
+    { Whether there is such a row }
+    function CountRows(const Table: string; const Values: array of TData): Int64;
+  protected
+    procedure RunBare; override;
+  public
+    { Any request. Data has names and values in turn. }
+    function Call(const Method, Path: string; const Data: array of TData;
+      Json: Boolean = False): ITestResponse;
+    function Get(const Path: string): ITestResponse;
+    { With the token that forms need }
+    function Post(const Path: string; const Data: array of TData): ITestResponse; overload;
+    function Post(const Path: string): ITestResponse; overload;
+    function Put(const Path: string; const Data: array of TData): ITestResponse;
+    function Patch(const Path: string; const Data: array of TData): ITestResponse;
+    function Delete(const Path: string): ITestResponse;
+    { The body is JSON, and the answer should be JSON too. }
+    function GetJson(const Path: string): ITestResponse;
+    function PostJson(const Path: string; const Data: array of TData): ITestResponse;
+    function PutJson(const Path: string; const Data: array of TData): ITestResponse;
+    function PatchJson(const Path: string; const Data: array of TData): ITestResponse;
+    function DeleteJson(const Path: string): ITestResponse;
+
+    { For all following requests of this test }
+    procedure WithHeader(const Name, Value: string);
+    procedure WithCookie(const Name, Value: string);
+    { Names and values in turn: WithSession(['user', 5]) }
+    procedure WithSession(const Values: array of TData);
+    { For the next request: goes on until a page comes }
+    procedure FollowingRedirects;
+
+    { Makes the tables, and undoes at the end of the test what it writes into them. Call it
+      in SetUp. }
+    procedure RefreshDatabase;
+    { Runs the seeders }
+    procedure Seed;
+    { Names and values of columns in turn }
+    procedure AssertDatabaseHas(const Table: string; const Values: array of TData);
+    procedure AssertDatabaseMissing(const Table: string; const Values: array of TData);
+    procedure AssertDatabaseCount(const Table: string; Count: Integer);
+  end;
+
+{ Called by the unit with the tests, in its initialization }
+procedure RegisterTest(TestClass: fpcunit.TTestCaseClass);
+{ The whole program of the tests }
+procedure RunTests;
+
+implementation
+
+uses
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database, Paravel.Model,
+  Paravel.Session;
+
+type
+  TTestResponse = class(TInterfacedObject, ITestResponse)
+  private
+    FBody, FRequest, FError, FSession: string;
+    FHeaders: THeaders;
+    FStatus: Integer;
+    procedure Fail(const Text: string);
+    procedure FailStatus(const Expected: string);
+    { A value of the session as the next request would find it }
+    function SessionValue(const Name: string): TData;
+    { The text of the page }
+    function PlainBody: string;
+    function CheckFields(const Errors: TData; const Fields: array of string): ITestResponse;
+  public
+    constructor Create(Reply: TServerReply; const Request, Error, Session: string);
+    destructor Destroy; override;
+    function AssertStatus(Status: Integer): ITestResponse;
+    function AssertOk: ITestResponse;
+    function AssertCreated: ITestResponse;
+    function AssertNoContent: ITestResponse;
+    function AssertUnauthorized: ITestResponse;
+    function AssertForbidden: ITestResponse;
+    function AssertNotFound: ITestResponse;
+    function AssertUnprocessable: ITestResponse;
+    function AssertSuccessful: ITestResponse;
+    function AssertRedirect(const Target: string): ITestResponse;
+    function AssertSee(const Text: string): ITestResponse;
+    function AssertDontSee(const Text: string): ITestResponse;
+    function AssertSeeHtml(const Html: string): ITestResponse;
+    function AssertDontSeeHtml(const Html: string): ITestResponse;
+    function AssertSeeInOrder(const Texts: array of string): ITestResponse;
+    function AssertJsonPath(const Path: string; const Value: TData): ITestResponse;
+    function AssertJsonCount(Count: Integer; const Path: string): ITestResponse;
+    function AssertHeader(const Name, Value: string): ITestResponse;
+    function AssertSessionHas(const Name: string): ITestResponse; overload;
+    function AssertSessionHas(const Name: string; const Value: TData): ITestResponse; overload;
+    function AssertSessionHasErrors(const Fields: array of string): ITestResponse;
+    function AssertSessionHasNoErrors: ITestResponse;
+    function AssertJsonValidationErrors(const Fields: array of string): ITestResponse;
+    function Status: Integer;
+    function Content: string;
+    function Header(const Name: string): string;
+    function Json(const Path: string): TData;
+    function Dump: ITestResponse;
+  end;
+
+var
+  { What went wrong in the last request with 500 }
+  LastError: string;
+  SessionPath: string;
+  { The database of .env, which tests must not touch }
+  RealDatabase: string;
+  HasTables: Boolean = False;
+
+{ What fpcunit says about two values. An IDE shows them below each other. }
+function Compared(const Text, Expected, Actual: string): string;
+begin
+  Result := Text + ' expected: <' + Expected + '> but was: <' + Actual + '>';
+end;
+
+procedure RememberError(E: Exception);
+begin
+  LastError := E.ClassName + ': ' + E.Message;
+end;
+
+{ TTestCase }
+
+procedure TTestCase.RunBare;
+begin
+  FScope := TScope.Create;
+  try
+    inherited RunBare;
+  finally
+    FreeAndNil(FScope);
+  end;
+end;
+
+{ TTestResponse }
+
+constructor TTestResponse.Create(Reply: TServerReply; const Request, Error, Session: string);
+begin
+  inherited Create;
+  FStatus := Reply.Status;
+  FBody := Reply.Body;
+  if Reply.FileName <> '' then
+    FBody := Copy(ReadFileText(Reply.FileName), Reply.FileStart + 1, Reply.FileSize);
+  FHeaders := THeaders.Create;
+  FHeaders.Assign(Reply.Headers);
+  FRequest := Request;
+  FError := Error;
+  FSession := Session;
+end;
+
+destructor TTestResponse.Destroy;
+begin
+  FHeaders.Free;
+  inherited Destroy;
+end;
+
+procedure TTestResponse.Fail(const Text: string);
+var
+  S: string;
+begin
+  S := FRequest + ': ' + Text;
+  { This is what the reader has to know, and not that the status is 500. }
+  if FError <> '' then
+    S := S + #10 + FError;
+  raise EAssertionFailedError.Create(S);
+end;
+
+procedure TTestResponse.FailStatus(const Expected: string);
+var
+  Text: string;
+  Errors: TData;
+begin
+  Text := Compared('the status', Expected, IntToStr(FStatus));
+  if (FStatus in [201..255]) or (FStatus = 302) and (FHeaders['Location'] <> '') then
+    Text := Text + #10'It leads to ' + FHeaders['Location'];
+  Errors := SessionValue('errors');
+  if Errors.Count > 0 then
+    Text := Text + #10'The form has errors: ' + ToJson(Errors)
+  else if (FStatus = 422) then
+    Text := Text + #10 + FBody;
+  Fail(Text);
+end;
+
+function TTestResponse.SessionValue(const Name: string): TData;
+var
+  Session: TSession;
+begin
+  Result := TData.Null;
+  if FSession = '' then Exit;
+  Session := TSession.Create(FSession);
+  try
+    { A session that is gone gets another number. }
+    if Session.Id = FSession then
+      Result := Session[Name];
+  finally
+    Session.Free;
+  end;
+end;
+
+function TTestResponse.PlainBody: string;
+var
+  I: Integer;
+  InTag: Boolean;
+begin
+  { Tags are taken out, so that a text is found though a part of it is bold. }
+  SetLength(Result, 0);
+  InTag := False;
+  for I := 1 to Length(FBody) do
+    if (FBody[I] = '<') and (I < Length(FBody)) and (FBody[I + 1] in ['a'..'z', 'A'..'Z', '/', '!']) then
+      InTag := True
+    else if InTag then
+      InTag := FBody[I] <> '>'
+    else
+      Result := Result + FBody[I];
+end;
+
+function TTestResponse.AssertStatus(Status: Integer): ITestResponse;
+begin
+  Result := Self;
+  if FStatus <> Status then
+    FailStatus(IntToStr(Status));
+end;
+
+function TTestResponse.AssertOk: ITestResponse;
+begin
+  Result := AssertStatus(200);
+end;
+
+function TTestResponse.AssertCreated: ITestResponse;
+begin
+  Result := AssertStatus(201);
+end;
+
+function TTestResponse.AssertNoContent: ITestResponse;
+begin
+  Result := AssertStatus(204);
+  if FBody <> '' then
+    Fail('the answer is not empty.');
+end;
+
+function TTestResponse.AssertUnauthorized: ITestResponse;
+begin
+  Result := AssertStatus(401);
+end;
+
+function TTestResponse.AssertForbidden: ITestResponse;
+begin
+  Result := AssertStatus(403);
+end;
+
+function TTestResponse.AssertNotFound: ITestResponse;
+begin
+  Result := AssertStatus(404);
+end;
+
+function TTestResponse.AssertUnprocessable: ITestResponse;
+begin
+  Result := AssertStatus(422);
+end;
+
+function TTestResponse.AssertSuccessful: ITestResponse;
+begin
+  Result := Self;
+  if (FStatus < 200) or (FStatus > 299) then
+    FailStatus('2xx');
+end;
+
+{ Without the server, as http://localhost/a and /a are the same place here }
+function PathOf(const Url: string): string;
+begin
+  Result := Url;
+  if StartsText('http://localhost', Result) and
+    ((Length(Result) = 16) or (Result[17] in ['/', '?', ':'])) then
+  begin
+    System.Delete(Result, 1, 16);
+    if StartsStr(':', Result) then
+      System.Delete(Result, 1, PosEx('/', Result + '/', 1) - 1);
+  end;
+  if (Result = '') or (Result[1] = '?') then
+    Result := '/' + Result;
+end;
+
+function TTestResponse.AssertRedirect(const Target: string): ITestResponse;
+begin
+  Result := Self;
+  if (FStatus <> 201) and ((FStatus < 301) or (FStatus > 308) or (FStatus = 304)) then
+    FailStatus('3xx');
+  if (Target <> '') and (PathOf(Target) <> PathOf(FHeaders['Location'])) then
+    Fail(Compared('the redirect', PathOf(Target), PathOf(FHeaders['Location'])));
+end;
+
+function TTestResponse.AssertSee(const Text: string): ITestResponse;
+begin
+  Result := Self;
+  if (Pos(EscapeHtml(Text), FBody) = 0) and (Pos(EscapeHtml(Text), PlainBody) = 0) then
+    Fail('"' + Text + '" is not in the page.');
+end;
+
+function TTestResponse.AssertDontSee(const Text: string): ITestResponse;
+begin
+  Result := Self;
+  if (Pos(EscapeHtml(Text), FBody) > 0) or (Pos(EscapeHtml(Text), PlainBody) > 0) then
+    Fail('"' + Text + '" is in the page.');
+end;
+
+function TTestResponse.AssertSeeHtml(const Html: string): ITestResponse;
+begin
+  Result := Self;
+  if Pos(Html, FBody) = 0 then
+    Fail('"' + Html + '" is not in the page.');
+end;
+
+function TTestResponse.AssertDontSeeHtml(const Html: string): ITestResponse;
+begin
+  Result := Self;
+  if Pos(Html, FBody) > 0 then
+    Fail('"' + Html + '" is in the page.');
+end;
+
+function TTestResponse.AssertSeeInOrder(const Texts: array of string): ITestResponse;
+var
+  Plain: string;
+  I, At: Integer;
+begin
+  Result := Self;
+  Plain := PlainBody;
+  At := 1;
+  for I := 0 to High(Texts) do
+  begin
+    At := PosEx(EscapeHtml(Texts[I]), Plain, At);
+    if At = 0 then
+      Fail('"' + Texts[I] + '" is not in the page' + IfThen(I > 0, ' after "' +
+        Texts[I - 1 + Ord(I = 0)] + '"') + '.');
+    Inc(At, Length(EscapeHtml(Texts[I])));
+  end;
+end;
+
+function TTestResponse.Json(const Path: string): TData;
+begin
+  Result := TData.Null;
+  try
+    Result := ParseJson(FBody);
+  except
+    on E: EParavel do Fail('the answer is not JSON.');
+  end;
+  if Path <> '' then
+    Result := Result.Get(Path);
+end;
+
+function TTestResponse.AssertJsonPath(const Path: string; const Value: TData): ITestResponse;
+var
+  Found: TData;
+begin
+  Result := Self;
+  Found := Json(Path);
+  { As JSON, so that "5" and 5 are different }
+  if ToJson(Found) <> ToJson(Value) then
+    Fail(Compared(Path, ToJson(Value), ToJson(Found)));
+end;
+
+function TTestResponse.AssertJsonCount(Count: Integer; const Path: string): ITestResponse;
+var
+  Found: TData;
+begin
+  Result := Self;
+  Found := Json(Path);
+  if not (Found.Kind in [dkList, dkMap]) then
+    Fail(IfThen(Path = '', 'the answer', Path) + ' is not a list.');
+  if Found.Count <> Count then
+    Fail(Compared('the elements of ' + IfThen(Path = '', 'the answer', Path), IntToStr(Count),
+      IntToStr(Found.Count)));
+end;
+
+function TTestResponse.AssertHeader(const Name, Value: string): ITestResponse;
+begin
+  Result := Self;
+  if not FHeaders.Has(Name) then
+    Fail('there is no header ' + Name + '.');
+  if (Value <> '') and (FHeaders[Name] <> Value) then
+    Fail(Compared('the header ' + Name, Value, FHeaders[Name]));
+end;
+
+function TTestResponse.AssertSessionHas(const Name: string): ITestResponse;
+begin
+  Result := Self;
+  if SessionValue(Name).IsNull then
+    Fail('the session has no "' + Name + '".');
+end;
+
+function TTestResponse.AssertSessionHas(const Name: string; const Value: TData): ITestResponse;
+begin
+  Result := AssertSessionHas(Name);
+  if not SessionValue(Name).Equals(Value) then
+    Fail(Compared('"' + Name + '" in the session', Value.AsString, SessionValue(Name).AsString));
+end;
+
+function TTestResponse.CheckFields(const Errors: TData; const Fields: array of string): ITestResponse;
+var
+  I: Integer;
+begin
+  Result := Self;
+  if Errors.Count = 0 then
+    Fail('there are no errors in the input.');
+  for I := 0 to High(Fields) do
+    if not Errors.Has(Fields[I]) then
+      Fail('there is no error for "' + Fields[I] + '", but there is ' + ToJson(Errors));
+end;
+
+function TTestResponse.AssertSessionHasErrors(const Fields: array of string): ITestResponse;
+begin
+  Result := CheckFields(SessionValue('errors'), Fields);
+end;
+
+function TTestResponse.AssertSessionHasNoErrors: ITestResponse;
+begin
+  Result := Self;
+  if SessionValue('errors').Count > 0 then
+    Fail('the form has errors: ' + ToJson(SessionValue('errors')));
+end;
+
+function TTestResponse.AssertJsonValidationErrors(const Fields: array of string): ITestResponse;
+begin
+  Result := AssertStatus(422);
+  CheckFields(Json('errors'), Fields);
+end;
+
+function TTestResponse.Status: Integer;
+begin
+  Result := FStatus;
+end;
+
+function TTestResponse.Content: string;
+begin
+  Result := FBody;
+end;
+
+function TTestResponse.Header(const Name: string): string;
+begin
+  Result := FHeaders[Name];
+end;
+
+function TTestResponse.Dump: ITestResponse;
+begin
+  Result := Self;
+  WriteLn(FRequest, '  ', FStatus);
+  WriteLn(FBody);
+end;
+
+{ TFeatureTestCase }
+
+procedure TFeatureTestCase.RunBare;
+begin
+  FCookies := TStringList.Create;
+  FHeaders := '';
+  FOnce := '';
+  FFollow := False;
+  Paravel.Application.Application.Quiet := True;
+  OnRequestError := RememberError;
+  try
+    inherited RunBare;
+  finally
+    OnRequestError := nil;
+    Paravel.Application.Application.Quiet := False;
+    DB.ReleaseTransaction;
+    FreeAndNil(FCookies);
+  end;
+end;
+
+function CookieName: string;
+begin
+  Result := Env('SESSION_COOKIE', 'paravel_session');
+end;
+
+function TFeatureTestCase.SessionId: string;
+begin
+  Result := FCookies.Values[CookieName];
+end;
+
+procedure TFeatureTestCase.ChangeSession(const Names: array of TData);
+var
+  Session: TSession;
+  I: Integer;
+begin
+  Session := TSession.Create(SessionId);
+  try
+    { Saving must not take away what the next request should find. }
+    Session.Reflash;
+    for I := 0 to Length(Names) div 2 - 1 do
+      Session[Names[I * 2].AsString] := Names[I * 2 + 1];
+    { Makes the token }
+    Session.Token;
+    Session.Save;
+    FCookies.Values[CookieName] := Session.Id;
+  finally
+    Session.Free;
+  end;
+end;
+
+procedure TFeatureTestCase.KeepCookies(Reply: TServerReply);
+var
+  I, Equal: Integer;
+  Text, Name, Value: string;
+begin
+  for I := 0 to Reply.Headers.Count - 1 do
+    if SameText(Reply.Headers.Names[I], 'Set-Cookie') then
+    begin
+      Text := Reply.Headers.ValueAt[I];
+      Value := Copy(Text, 1, Pos(';', Text + ';') - 1);
+      Equal := Pos('=', Value);
+      Name := Trim(Copy(Value, 1, Equal - 1));
+      System.Delete(Value, 1, Equal);
+      { An empty value takes it out of the list. }
+      if (Pos('max-age=0', LowerCase(Text)) > 0) or (Pos('max-age=-', LowerCase(Text)) > 0) then
+        Value := '';
+      FCookies.Values[Name] := Value;
+    end;
+end;
+
+{ title=a&tags%5B0%5D=b }
+procedure AddField(var Body: string; const Name: string; const Value: TData);
+var
+  I: Integer;
+begin
+  if Value.Kind in [dkList, dkMap] then
+  begin
+    for I := 0 to Value.Count - 1 do
+      AddField(Body, Name + '[' + Value.KeyAt(I) + ']', Value.At(I));
+    Exit;
+  end;
+  if Body <> '' then
+    Body := Body + '&';
+  Body := Body + UrlEncode(Name) + '=';
+  if Value.Kind = dkBoolean then
+    Body := Body + IfThen(Value.AsBoolean, '1', '0')
+  else if not Value.IsNull then
+    Body := Body + UrlEncode(Value.AsString);
+end;
+
+function TFeatureTestCase.Call(const Method, Path: string; const Data: array of TData;
+  Json: Boolean): ITestResponse;
+var
+  Reply: TServerReply;
+  Body, Cookies, Headers, Target, Verb: string;
+  Values: TData;
+  I, Hops: Integer;
+  Session: TSession;
+begin
+  Result := nil;
+  if FCookies = nil then
+    raise EParavel.Create('Requests are possible in SetUp, in TearDown and in the tests.');
+  if Odd(Length(Data)) then
+    raise EParavel.Create('Data has names and values in turn, but the last value is missing.');
+  Verb := Method;
+  Target := PathOf(Path);
+  if Target[1] <> '/' then
+    Target := '/' + Target;
+  Body := '';
+  Headers := FHeaders;
+  if Json then
+  begin
+    Headers := Headers + 'Accept: application/json'#10;
+    if Verb <> 'GET' then
+    begin
+      Values := TData.Map;
+      for I := 0 to Length(Data) div 2 - 1 do
+        Values[Data[I * 2].AsString] := Data[I * 2 + 1];
+      Body := ToJson(Values);
+    end;
+  end
+  else
+    for I := 0 to Length(Data) div 2 - 1 do
+      AddField(Body, Data[I * 2].AsString, Data[I * 2 + 1]);
+  if Verb <> 'GET' then
+  begin
+    { The secret that a form of the program would have }
+    ChangeSession([]);
+    Session := TSession.Create(SessionId);
+    try
+      Headers := Headers + 'X-CSRF-TOKEN: ' + Session.Token + #10;
+    finally
+      Session.Free;
+    end;
+  end;
+  Hops := 0;
+  repeat
+    Cookies := '';
+    for I := 0 to FCookies.Count - 1 do
+      Cookies := Cookies + IfThen(I > 0, '; ') + FCookies[I];
+    LastError := '';
+    Reply := Paravel.Application.Application.Handle(Verb, Target, Body,
+      IfThen(Json, 'application/json', 'application/x-www-form-urlencoded'), Cookies, Headers);
+    try
+      KeepCookies(Reply);
+      Result := TTestResponse.Create(Reply, Verb + ' ' + Target, LastError, SessionId);
+    finally
+      Reply.Free;
+    end;
+    if not FFollow or (Result.Status < 301) or (Result.Status > 303) then Break;
+    Inc(Hops);
+    if Hops > 10 then
+      Fail(Method + ' ' + Path + ': the redirects do not end.');
+    Verb := 'GET';
+    Body := '';
+    Target := PathOf(Result.Header('Location'));
+    if Target[1] <> '/' then
+      Fail(Method + ' ' + Path + ': it leads to another server, ' + Target);
+  until False;
+  FFollow := False;
+end;
+
+function TFeatureTestCase.Get(const Path: string): ITestResponse;
+begin
+  Result := Call('GET', Path, []);
+end;
+
+function TFeatureTestCase.Post(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('POST', Path, Data);
+end;
+
+function TFeatureTestCase.Post(const Path: string): ITestResponse;
+begin
+  Result := Call('POST', Path, []);
+end;
+
+function TFeatureTestCase.Put(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('PUT', Path, Data);
+end;
+
+function TFeatureTestCase.Patch(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('PATCH', Path, Data);
+end;
+
+function TFeatureTestCase.Delete(const Path: string): ITestResponse;
+begin
+  Result := Call('DELETE', Path, []);
+end;
+
+function TFeatureTestCase.GetJson(const Path: string): ITestResponse;
+begin
+  Result := Call('GET', Path, [], True);
+end;
+
+function TFeatureTestCase.PostJson(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('POST', Path, Data, True);
+end;
+
+function TFeatureTestCase.PutJson(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('PUT', Path, Data, True);
+end;
+
+function TFeatureTestCase.PatchJson(const Path: string; const Data: array of TData): ITestResponse;
+begin
+  Result := Call('PATCH', Path, Data, True);
+end;
+
+function TFeatureTestCase.DeleteJson(const Path: string): ITestResponse;
+begin
+  Result := Call('DELETE', Path, [], True);
+end;
+
+procedure TFeatureTestCase.WithHeader(const Name, Value: string);
+begin
+  FHeaders := FHeaders + Name + ': ' + Value + #10;
+end;
+
+procedure TFeatureTestCase.WithCookie(const Name, Value: string);
+begin
+  FCookies.Values[Name] := UrlEncode(Value);
+end;
+
+procedure TFeatureTestCase.WithSession(const Values: array of TData);
+begin
+  ChangeSession(Values);
+end;
+
+procedure TFeatureTestCase.FollowingRedirects;
+begin
+  FFollow := True;
+end;
+
+{ Which database the settings lead to }
+function DatabaseName: string;
+begin
+  if LowerCase(Env('DB_CONNECTION', 'sqlite')) = 'sqlite' then
+  begin
+    Result := Env('DB_DATABASE', 'database/database.sqlite');
+    if Result <> ':memory:' then
+      Result := ExpandFileName(IfThen(Result[1] = '/', Result, BasePath(Result)));
+  end
+  else
+    Result := LowerCase(Env('DB_HOST', '127.0.0.1') + ':' + Env('DB_PORT', '3306') + Env('DB_SOCKET') +
+      '/' + Env('DB_DATABASE', 'laravel'));
+end;
+
+procedure TFeatureTestCase.RefreshDatabase;
+begin
+  if DB.Connection.Level > 0 then Exit;
+  if not HasTables then
+  begin
+    { This deletes everything that is in it. }
+    if (RealDatabase <> '') and (DatabaseName = RealDatabase) then
+      raise EParavel.CreateFmt('The tests would delete the database of .env, %s. ' +
+        'Give .env.testing another one.', [DatabaseName]);
+    DropAllTables;
+    RunMigrations;
+    HasTables := True;
+  end;
+  DB.HoldTransaction;
+end;
+
+procedure TFeatureTestCase.Seed;
+begin
+  RunSeeders;
+end;
+
+function TFeatureTestCase.CountRows(const Table: string; const Values: array of TData): Int64;
+var
+  Sql: string;
+  Params: TDataArray;
+  I: Integer;
+begin
+  if Odd(Length(Values)) then
+    raise EParavel.Create('Columns and values come in turn, but the last value is missing.');
+  Sql := 'select count(*) as found from ' + QuoteName(Table);
+  Params := nil;
+  for I := 0 to Length(Values) div 2 - 1 do
+  begin
+    Sql := Sql + IfThen(I = 0, ' where ', ' and ') + QuoteName(Values[I * 2].AsString);
+    if Values[I * 2 + 1].IsNull then
+      Sql := Sql + ' is null'
+    else
+    begin
+      Sql := Sql + ' = ?';
+      SetLength(Params, Length(Params) + 1);
+      Params[High(Params)] := Values[I * 2 + 1];
+    end;
+  end;
+  Result := DB.Select(Sql, Params)[0]['found'].AsInteger;
+end;
+
+{ title = "a", votes = 5 }
+function RowText(const Values: array of TData): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Length(Values) div 2 - 1 do
+    Result := Result + IfThen(I > 0, ', ') + Values[I * 2].AsString + ' = ' + ToJson(Values[I * 2 + 1]);
+end;
+
+procedure TFeatureTestCase.AssertDatabaseHas(const Table: string; const Values: array of TData);
+begin
+  if CountRows(Table, Values) = 0 then
+    Fail(Format('The table %s has no row with %s. It has %d rows.', [Table, RowText(Values),
+      CountRows(Table, [])]));
+end;
+
+procedure TFeatureTestCase.AssertDatabaseMissing(const Table: string; const Values: array of TData);
+begin
+  if CountRows(Table, Values) > 0 then
+    Fail(Format('The table %s has a row with %s.', [Table, RowText(Values)]));
+end;
+
+procedure TFeatureTestCase.AssertDatabaseCount(const Table: string; Count: Integer);
+begin
+  if CountRows(Table, []) <> Count then
+    Fail(Compared('The rows of ' + Table, IntToStr(Count), IntToStr(CountRows(Table, []))));
+end;
+
+{ The program }
+
+procedure RegisterTest(TestClass: fpcunit.TTestCaseClass);
+begin
+  testregistry.RegisterTest(TestClass);
+end;
+
+procedure DeleteSessions;
+var
+  Search: TSearchRec;
+begin
+  if FindFirst(SessionPath + '/*', 0, Search) = 0 then
+    repeat
+      DeleteFile(SessionPath + '/' + Search.Name);
+    until FindNext(Search) <> 0;
+  FindClose(Search);
+  RemoveDir(SessionPath);
+end;
+
+procedure RunTests;
+begin
+  FindBase;
+  if FileExists(BasePath('.env')) then
+  begin
+    LoadEnv(BasePath('.env'));
+    RealDatabase := DatabaseName;
+  end;
+  SetEnv('DB_CONNECTION', 'sqlite');
+  SetEnv('DB_DATABASE', ':memory:');
+  SetEnv('APP_ENV', 'testing');
+  SetEnv('APP_DEBUG', 'false');
+  SetEnv('APP_KEY', 'a key that only the tests of Paravel use');
+  LoadEnv(BasePath('.env.testing'));
+  SessionPath := GetTempDir + 'paravel-tests-' + RandomToken(8);
+  ForceDirectories(SessionPath);
+  {$ifdef UNIX}
+  fpChmod(SessionPath, &700);
+  {$endif}
+  SetEnv('SESSION_PATH', SessionPath);
+  try
+    Paravel.TestRunner.RunTests;
+  finally
+    DB.Disconnect;
+    DeleteSessions;
+  end;
+end;
+
+end.
