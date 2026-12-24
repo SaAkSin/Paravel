@@ -107,6 +107,8 @@ examples/Notes/tests/bin/NotesTests
 | `WithHeader`, `WithCookie` | 그 테스트의 다음 요청부터 모두 붙입니다. |
 | `FollowingRedirects` | 다음 요청 하나는 이동하는 곳까지 따라갑니다. |
 
+Vite를 쓰는 페이지도 빌드 없이 시험할 수 있습니다. 매니페스트가 없으면 `@vite`는 아무것도 쓰지 않습니다.
+
 돌아온 응답의 확인은 이어서 쓸 수 있습니다.
 
 | 확인 | 내용 |

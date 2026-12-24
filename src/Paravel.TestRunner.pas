@@ -117,7 +117,7 @@ function EscapeEvent(const S: string): string;
 implementation
 
 uses
-  StrUtils, testregistry;
+  {$ifdef UNIX}cwstring, {$endif}StrUtils, testregistry;
 
 {$ifdef DARWIN}
 function _dyld_get_image_header(Index: LongWord): Pointer; cdecl; external 'c';
@@ -806,4 +806,7 @@ begin
   end;
 end;
 
+initialization
+  { All text is UTF-8, as in the rest of Paravel. }
+  SetMultiByteConversionCodePage(CP_UTF8);
 end.

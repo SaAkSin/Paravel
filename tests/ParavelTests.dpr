@@ -405,7 +405,10 @@ begin
   Site := BasePath;
   DeleteFile(Site + 'public/hot');
   DeleteFile(Site + 'public/build/manifest.json');
+  CheckEquals('', Render(Page), 'tests need no Vite');
+  SetEnv('APP_ENV', 'local');
   CheckHas('npm run build', ErrorOf(Page), 'nothing is built yet');
+  SetEnv('APP_ENV', 'testing');
   SaveText(Site + 'public/build/manifest.json', Manifest);
   Text := Render(Page);
   CheckEquals(
