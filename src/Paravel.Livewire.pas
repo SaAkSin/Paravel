@@ -1886,7 +1886,8 @@ begin
   if (CurrentRequest <> nil) and not CurrentRequest.Stateless then
     Token := CurrentRequest.Session.Token;
   Result := '<script src="/livewire/livewire.js?id=' + Copy(LivewireSum, 1, 12) + '" data-csrf="' +
-    Token + '" data-module-url="/livewire" data-update-uri="/livewire/update"></script>';
+    Token + '" data-module-url="/livewire" data-update-uri="/livewire/update" ' +
+    'data-navigate-once="true"></script>';
 end;
 
 { Every page with a component gets the script, unless it has it already. }
