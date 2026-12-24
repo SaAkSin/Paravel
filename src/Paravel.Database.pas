@@ -163,6 +163,8 @@ type
     procedure Timestamps;
     { deleted_at }
     procedure SoftDeletes;
+    { For people who stay logged in. See Paravel.Auth. }
+    procedure RememberToken;
     procedure Unique(const Columns: array of string);
     procedure Index(const Columns: array of string);
     procedure Primary(const Columns: array of string);
@@ -1308,6 +1310,11 @@ procedure TBlueprint.Timestamps;
 begin
   Timestamp('created_at').Nullable;
   Timestamp('updated_at').Nullable;
+end;
+
+procedure TBlueprint.RememberToken;
+begin
+  Str('remember_token', 100).Nullable;
 end;
 
 procedure TBlueprint.SoftDeletes;

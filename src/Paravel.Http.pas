@@ -6,7 +6,8 @@ unit Paravel.Http;
 interface
 
 uses
-  SysUtils, Classes, Paravel.Support, Paravel.Server, Paravel.Session, Paravel.Validation;
+  SysUtils, Classes, Paravel.Support, Paravel.Server, Paravel.Session, Paravel.Validation,
+  Paravel.Model;
 
 type
   { Becomes a page with this status: Abort(404) }
@@ -53,6 +54,12 @@ type
     FSession: TSession;
     FStateless: Boolean;
     FRoute: TObject;
+    FModels: TData;
+    FUser: TModel;
+    FUserKnown: Boolean;
+    FQueued: TData;
+    procedure SetParams(const Value: TData);
+    procedure SetUser(Value: TModel);
     function GetInput(const Name: string): TData;
     function GetSession: TSession;
     procedure ReadCookies;
@@ -79,8 +86,21 @@ type
     function Bool(const Name: string): Boolean;
     { A part of the path: post when the route is /posts/ and post in braces }
     function Param(const Name: string): string;
+    { The model that a part of the path stands for: TPost(Request.Model('post')). The route
+      says which one with Bind, or Route.Model does for all routes. }
+    function Model(const Name: string): TModel;
+    { Who has logged in, or nil. See Paravel.Auth. }
+    function User: TModel;
     function Header(const Name: string; const Default: string = ''): string;
+    { The token of the header "Authorization: Bearer ..." }
+    function BearerToken: string;
     function Cookie(const Name: string; const Default: string = ''): string;
+    { One of WithEncryptedCookie. '' when somebody has changed it }
+    function EncryptedCookie(const Name: string): string;
+    { Goes with whatever response this request gets }
+    procedure QueueCookie(const Name, Value: string; Minutes: Integer = 0);
+    { For the program that answers }
+    procedure SendQueuedCookies(Response: TObject);
     { nil without a file }
     function UploadedFile(const Name: string): TUploadedFile;
     { Raises EValidation, which leads back to the form. Returns the fields with a
@@ -112,12 +132,15 @@ type
     property Body: string read FBody;
     property Headers: THeaders read FHeaders;
     property Cookies: TData read FCookies;
-    property Params: TData read FParams write FParams;
+    property Params: TData read FParams write SetParams;
     property Session: TSession read GetSession;
     { Set for routes with the middleware api }
     property Stateless: Boolean read FStateless write FStateless;
     { The TRoute, or nil }
     property Route: TObject read FRoute write FRoute;
+    { For Paravel.Auth, which finds the user once in a request }
+    property KnownUser: TModel read FUser write SetUser;
+    property IsUserKnown: Boolean read FUserKnown write FUserKnown;
     { Request['title'] is Request.Input('title'). }
     property Values[const Name: string]: TData read GetInput; default;
   end;
@@ -138,6 +161,8 @@ type
     { Zero minutes: until the browser is closed }
     function WithCookie(const Name, Value: string; Minutes: Integer = 0): TResponse;
     function WithoutCookie(const Name: string): TResponse;
+    { One that the browser cannot read or change. It needs APP_KEY. }
+    function WithEncryptedCookie(const Name, Value: string; Minutes: Integer = 0): TResponse;
     { A variable for the view }
     function WithData(const Name: string; const Value: TData): TResponse;
     { A value for the next request: session('status') }
@@ -187,6 +212,10 @@ type
 var
   { Gets every page that a view has made. Paravel.Livewire adds its script. }
   PageFilter: TPageFilter = nil;
+  { Paravel.Auth finds the user here. }
+  FindUser: function(Request: TRequest): TModel = nil;
+  { Paravel.Routing finds the model of a parameter, and raises EModelNotFound. }
+  FindModel: function(Request: TRequest; const Name: string): TModel = nil;
 
 { /posts -> http://localhost:8000/posts }
 function FullAddress(const Path: string): string;
@@ -199,7 +228,7 @@ function AddressWith(const Name, Value: string): string;
 implementation
 
 uses
-  StrUtils, DateUtils, Math, Paravel.View, Paravel.Model;
+  StrUtils, DateUtils, Math, Paravel.View, Paravel.Crypto;
 
 threadvar
   Current: TRequest;
@@ -503,6 +532,8 @@ begin
   FBody := Source.Body;
   FRemoteAddress := Source.RemoteAddress;
   FParams := TData.Map;
+  FModels := TData.Map;
+  FQueued := TData.Map;
   FForm := TData.Map;
   FQuery := TData.Map;
   FCookies := TData.Map;
@@ -769,6 +800,77 @@ begin
   Result := FParams[Name].AsString;
 end;
 
+procedure TRequest.SetParams(const Value: TData);
+begin
+  FParams := Value;
+  FModels := TData.Map;
+end;
+
+procedure TRequest.SetUser(Value: TModel);
+begin
+  FUser := Value;
+  FUserKnown := True;
+end;
+
+function TRequest.Model(const Name: string): TModel;
+begin
+  if not FModels.Has(Name) then
+  begin
+    Result := nil;
+    if Assigned(FindModel) then
+      Result := FindModel(Self, Name);
+    if Result = nil then
+      raise EParavel.CreateFmt('The route has no model for "%s". Bind names one.', [Name]);
+    FModels[Name] := Result;
+  end;
+  Result := TModel(FModels[Name].AsObject);
+end;
+
+function TRequest.User: TModel;
+begin
+  if not FUserKnown and Assigned(FindUser) then
+    SetUser(FindUser(Self));
+  Result := FUser;
+end;
+
+function TRequest.BearerToken: string;
+begin
+  Result := '';
+  if StartsWith('bearer ', LowerCase(Header('Authorization'))) then
+    Result := Trim(Copy(Header('Authorization'), 8, MaxInt));
+end;
+
+{ The name is a part of the text, so that one cookie cannot take the place of another. }
+function TRequest.EncryptedCookie(const Name: string): string;
+begin
+  Result := '';
+  if Cookie(Name) = '' then Exit;
+  try
+    Result := Crypt.Decrypt(Cookie(Name));
+  except
+    on E: EDecrypt do Exit;
+  end;
+  if StartsWith(Name + '|', Result) then
+    Delete(Result, 1, Length(Name) + 1)
+  else
+    Result := '';
+end;
+
+procedure TRequest.QueueCookie(const Name, Value: string; Minutes: Integer);
+begin
+  FQueued[Name] := Pairs(['value', Value, 'minutes', Minutes]);
+end;
+
+procedure TRequest.SendQueuedCookies(Response: TObject);
+var
+  I: Integer;
+begin
+  for I := 0 to FQueued.Count - 1 do
+    TResponse(Response).WithCookie(FQueued.KeyAt(I), FQueued.At(I)['value'].AsString,
+      FQueued.At(I)['minutes'].AsInteger);
+  FQueued := TData.Map;
+end;
+
 function TRequest.Header(const Name, Default: string): string;
 begin
   Result := FHeaders[Name];
@@ -926,6 +1028,12 @@ begin
     Value := Input(Args[0].AsString)
   else if (Name = 'input') and (Length(Args) = 2) then
     Value := Input(Args[0].AsString, Args[1])
+  else if (Name = 'user') and (Length(Args) = 0) then
+  begin
+    Value := TData.Null;
+    if User <> nil then
+      Value := User;
+  end
   else
     Result := inherited CallMember(Name, Args, Value);
 end;
@@ -980,6 +1088,11 @@ end;
 function TResponse.WithoutCookie(const Name: string): TResponse;
 begin
   Result := WithCookie(Name, '', -60 * 24 * 365);
+end;
+
+function TResponse.WithEncryptedCookie(const Name, Value: string; Minutes: Integer): TResponse;
+begin
+  Result := WithCookie(Name, Crypt.Encrypt(Name + '|' + Value), Minutes);
 end;
 
 function TResponse.WithData(const Name: string; const Value: TData): TResponse;

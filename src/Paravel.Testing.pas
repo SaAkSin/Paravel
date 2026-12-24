@@ -40,7 +40,7 @@ interface
 
 uses
   Paravel.Application, SysUtils, Classes, fpcunit, Paravel.Support, Paravel.Server,
-  Paravel.TestRunner;
+  Paravel.Model, Paravel.TestRunner;
 
 type
   { For tests/Unit: Check, CheckEquals and so on, as in DUnit. Models and views live until
@@ -135,8 +135,12 @@ type
     { For all following requests of this test }
     procedure WithHeader(const Name, Value: string);
     procedure WithCookie(const Name, Value: string);
+    { What a cookie has now, or '' }
+    function Cookie(const Name: string): string;
     { Names and values in turn: WithSession(['user', 5]) }
     procedure WithSession(const Values: array of TData);
+    { This user has logged in, for all following requests }
+    procedure ActingAs(User: TModel);
     { For the next request: goes on until a page comes }
     procedure FollowingRedirects;
 
@@ -159,7 +163,7 @@ procedure RunTests;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database, Paravel.Model,
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
   Paravel.Session;
 
 type
@@ -783,6 +787,16 @@ end;
 procedure TFeatureTestCase.WithSession(const Values: array of TData);
 begin
   ChangeSession(Values);
+end;
+
+function TFeatureTestCase.Cookie(const Name: string): string;
+begin
+  Result := FCookies.Values[Name];
+end;
+
+procedure TFeatureTestCase.ActingAs(User: TModel);
+begin
+  ChangeSession(['login_id', User.Key]);
 end;
 
 procedure TFeatureTestCase.FollowingRedirects;

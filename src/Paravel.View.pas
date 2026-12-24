@@ -1782,13 +1782,16 @@ end;
 procedure TTemplateParser.ReadIf(List: TList; const Name, Text: string; Place: Integer);
 var
   Node: TNode;
-  Condition, Last: string;
+  Condition, Last, Other: string;
   Branch: TBranch;
 
   { The condition of a directive as an expression }
   function ConditionOf(const Name, Text: string): TExpr;
   begin
-    if (Trim(Text) = '') and (Name <> 'production') then
+    if ((Name = 'auth') or (Name = 'guest') or (Copy(Name, 1, 3) = 'can')) and
+      (Functions.IndexOf('auth_check') < 0) then
+      Fail(Format('@%s needs the unit Paravel.Auth in the program.', [Name]), Place);
+    if (Trim(Text) = '') and (Name <> 'production') and (Name <> 'auth') and (Name <> 'guest') then
       Fail(Format('@%s needs a condition.', [Name]), Place);
     if Name = 'unless' then
       Result := Single('!(' + Text + ')', Place)
@@ -1800,6 +1803,16 @@ var
       Result := Single('in_array(env("APP_ENV"), (array_wrap(' + Text + ')))', Place)
     else if Name = 'production' then
       Result := Single('env("APP_ENV") == "production"', Place)
+    else if Name = 'auth' then
+      Result := Single('auth_check(' + Text + ')', Place)
+    else if Name = 'guest' then
+      Result := Single('!auth_check(' + Text + ')', Place)
+    else if Name = 'can' then
+      Result := Single('gate_allows(' + Text + ')', Place)
+    else if Name = 'cannot' then
+      Result := Single('!gate_allows(' + Text + ')', Place)
+    else if Name = 'canany' then
+      Result := Single('gate_any(' + Text + ')', Place)
     else
       Result := Single(Text, Place);
   end;
@@ -1817,12 +1830,19 @@ begin
     if Branch.IsElse then
       ReadBody(Branch.Body, [Last], Place)
     else
-      ReadBody(Branch.Body, ['elseif', 'else', Last], Place);
+      ReadBody(Branch.Body, ['elseif', 'elseauth', 'elseguest', 'elsecan', 'elsecannot',
+        'elsecanany', 'else', Last], Place);
     if FEndName = Last then Break;
     if FEndName = 'elseif' then
     begin
       ReadBrackets(Condition);
       Branch := Node.AddBranch(Single(Condition, FAt));
+    end
+    else if FEndName <> 'else' then
+    begin
+      Other := Copy(FEndName, 5, MaxInt);
+      ReadBrackets(Condition);
+      Branch := Node.AddBranch(ConditionOf(Other, Condition));
     end
     else
       Branch := Node.AddBranch;
@@ -2000,8 +2020,7 @@ procedure TTemplateParser.ReadDirective(List: TList);
 const
   { They need parts of Laravel that are not here yet. As plain text they would
     show what they should hide. }
-  Missing: array[0..8] of string = ('auth', 'guest', 'can', 'cannot', 'canany', 'inject', 'vite',
-    'fonts', 'use');
+  Missing: array[0..3] of string = ('inject', 'vite', 'fonts', 'use');
 var
   Start, Place, Stop, I: Integer;
   Written, Name, Text: string;
@@ -2052,7 +2071,8 @@ begin
   if Directives.IndexOf(Name) >= 0 then
     Add(nkDirective, False)
   else if (Name = 'if') or (Name = 'unless') or (Name = 'isset') or (Name = 'env') or
-    (Name = 'production') or (Name = 'empty') and HasText then
+    (Name = 'production') or (Name = 'empty') and HasText or (Name = 'auth') or (Name = 'guest') or
+    (Name = 'can') or (Name = 'cannot') or (Name = 'canany') then
     ReadIf(List, Name, Text, Place)
   else if (Name = 'hassection') or (Name = 'sectionmissing') then
     ReadIf(List, Name, Text, Place)

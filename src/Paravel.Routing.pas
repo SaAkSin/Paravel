@@ -11,7 +11,7 @@ unit Paravel.Routing;
 interface
 
 uses
-  SysUtils, Classes, Paravel.Support, Paravel.Http;
+  SysUtils, Classes, Paravel.Support, Paravel.Http, Paravel.Model;
 
 type
   { A function, or a class function that is static }
@@ -40,7 +40,15 @@ type
   TSegment = record
     Kind: TSegmentKind;
     Text: string;
+    { post:slug in braces finds the post by its slug. }
+    Column: string;
   end;
+
+  TModelBinding = record
+    Param, Column: string;
+    ModelClass: TModelClass;
+  end;
+  TModelBindings = array of TModelBinding;
 
   TRoute = class
   private
@@ -51,12 +59,16 @@ type
     FMiddleware: TStringArray;
     { Names and expressions in turn }
     FWheres: TStringArray;
+    FBindings: TModelBindings;
+    FScoped: Boolean;
     FHandler: TRouteHandler;
     FViewData: TDataArray;
     procedure ReadPath;
     function Allows(const Param, Value: string): Boolean;
     function Match(const Parts: TStringArray; out Params: TData): Boolean;
     function Run(Request: TRequest): TResponse;
+    function FindBinding(const Param: string; out Binding: TModelBinding): Boolean;
+    function HasBinding(const Param: string): Boolean;
   public
     { For RouteUrl, and for route() in views }
     function Name(const Value: string): TRoute;
@@ -67,6 +79,13 @@ type
     function Where(const Param, Expression: string): TRoute;
     function WhereNumber(const Param: string): TRoute;
     function WhereIn(const Param: string; const Values: array of string): TRoute;
+    (* Request.Model(Param) is the model with the key from the address. The page is 404 when
+      there is none:
+        Route.Get('/posts/{post}', TPostController.Show).Bind('post', TPost); *)
+    function Bind(const Param: string; ModelClass: TModelClass; const Column: string = ''): TRoute;
+    { Each model has to belong to the one before it: in /users/1/posts/5, the post is
+      looked for in the relation posts of the user. }
+    function ScopeBindings: TRoute;
     function HasMiddleware(const Name: string): Boolean;
     property Methods: TStringArray read FMethods;
     property Path: string read FPath;
@@ -128,6 +147,11 @@ type
     class function Fallback(Handler: TRouteHandler): TRoute; static;
     class function Group: TRouteGroup; static;
     class procedure EndGroup; static;
+    { Bind for all routes with this parameter }
+    class procedure Model(const Param: string; ModelClass: TModelClass;
+      const Column: string = ''); static;
+    { Addresses that need no CSRF token, because another server calls them: 'stripe/*' }
+    class procedure ExceptCsrf(const Patterns: array of string); static;
     { For all requests }
     class procedure Global(const Middleware: array of string); static;
   end;
@@ -146,7 +170,9 @@ procedure ClearRoutes;
 
 { The program names its middleware before the server starts. There are:
     api             no session and no CSRF token, and errors as JSON
-    throttle:60,1   60 requests in one minute from one address }
+    throttle:60,1   60 requests in one minute from one address
+    signed          only addresses from SignedUrl
+  Paravel.Auth has those for people who log in. }
 procedure RegisterMiddleware(const Name: string; Middleware: TMiddleware);
 
 { The address of a route with a name. The parameters are in the order of the path.
@@ -154,13 +180,20 @@ procedure RegisterMiddleware(const Name: string; Middleware: TMiddleware);
   question mark. }
 function RouteUrl(const Name: string; const Params: array of TData): string; overload;
 function RouteUrl(const Name: string): string; overload;
+{ Whether there is a route with this name }
+function HasRoute(const Name: string): Boolean;
+{ An address that nobody can change, for links in mails. After Minutes it is no longer good,
+  and with zero always. The middleware signed checks it. It needs APP_KEY. }
+function SignedUrl(const Name: string; const Params: array of TData; Minutes: Integer = 0): string;
+{ Whether this request has such an address }
+function HasValidSignature(Request: TRequest): Boolean;
 function RedirectRoute(const Name: string; const Params: array of TData): TResponse; overload;
 function RedirectRoute(const Name: string): TResponse; overload;
 
 implementation
 
 uses
-  StrUtils, Math, RegExpr, Paravel.View, Paravel.Model;
+  StrUtils, DateUtils, Math, RegExpr, Paravel.View, Paravel.Crypto;
 
 type
   TNamedMiddleware = record
@@ -174,6 +207,8 @@ var
   FallbackRoute: TRoute;
   GlobalMiddleware: TStringArray;
   Known: array of TNamedMiddleware;
+  SharedBindings: TModelBindings;
+  CsrfExceptions: TStringArray;
 
 procedure AddTo(var List: TStringArray; const Names: array of string);
 var
@@ -285,6 +320,11 @@ begin
         FSegments[I].Kind := skRest;
         SetLength(Text, Length(Text) - 3);
       end;
+      if Pos(':', Text) > 1 then
+      begin
+        FSegments[I].Column := Copy(Text, Pos(':', Text) + 1, MaxInt);
+        Text := Copy(Text, 1, Pos(':', Text) - 1);
+      end;
     end;
     if (Text = '') or (Pos('{', Text) > 0) or (Pos('}', Text) > 0) then
       raise EParavel.CreateFmt('The route %s: a parameter has to fill all between two slashes.',
@@ -353,7 +393,14 @@ begin
 end;
 
 function TRoute.Run(Request: TRequest): TResponse;
+var
+  I: Integer;
 begin
+  { A model that does not exist ends the request before the handler. }
+  for I := 0 to High(FSegments) do
+    if (FSegments[I].Kind <> skText) and (Request.Param(FSegments[I].Text) <> '') and
+      HasBinding(FSegments[I].Text) then
+      Request.Model(FSegments[I].Text);
   if FView <> '' then
     Result := Paravel.Http.View(FView, FViewData)
   else if FTarget <> '' then
@@ -434,6 +481,101 @@ begin
     Text := Text + QuoteRegExprMetaChars(Values[I]);
   end;
   Result := Where(Param, Text);
+end;
+
+procedure AddBinding(var List: TModelBindings; const Param: string; ModelClass: TModelClass;
+  const Column: string);
+begin
+  SetLength(List, Length(List) + 1);
+  List[High(List)].Param := Param;
+  List[High(List)].ModelClass := ModelClass;
+  List[High(List)].Column := Column;
+end;
+
+function TRoute.Bind(const Param: string; ModelClass: TModelClass; const Column: string): TRoute;
+var
+  I: Integer;
+  Found: Boolean;
+begin
+  Found := False;
+  for I := 0 to High(FSegments) do
+    Found := Found or (FSegments[I].Kind <> skText) and (FSegments[I].Text = Param);
+  if not Found then
+    raise EParavel.CreateFmt('The route %s has no parameter "%s".', [FPath, Param]);
+  AddBinding(FBindings, Param, ModelClass, Column);
+  Result := Self;
+end;
+
+function TRoute.ScopeBindings: TRoute;
+begin
+  FScoped := True;
+  Result := Self;
+end;
+
+function TRoute.FindBinding(const Param: string; out Binding: TModelBinding): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(SharedBindings) do
+    if SharedBindings[I].Param = Param then
+    begin
+      Binding := SharedBindings[I];
+      Result := True;
+    end;
+  for I := 0 to High(FBindings) do
+    if FBindings[I].Param = Param then
+    begin
+      Binding := FBindings[I];
+      Result := True;
+    end;
+  if not Result then Exit;
+  for I := 0 to High(FSegments) do
+    if (FSegments[I].Text = Param) and (FSegments[I].Column <> '') then
+      Binding.Column := FSegments[I].Column;
+  if Binding.Column = '' then
+    Binding.Column := Binding.ModelClass.Info.KeyName;
+end;
+
+function TRoute.HasBinding(const Param: string): Boolean;
+var
+  Binding: TModelBinding;
+begin
+  Result := FindBinding(Param, Binding);
+end;
+
+{ For Request.Model }
+function ModelOfRoute(Request: TRequest; const Name: string): TModel;
+var
+  Owner: TRoute;
+  Binding: TModelBinding;
+  Core: TQueryCore;
+  Before: string;
+  I: Integer;
+begin
+  Result := nil;
+  Owner := TRoute(Request.Route);
+  if (Owner = nil) or not Owner.FindBinding(Name, Binding) then Exit;
+  Before := '';
+  for I := 0 to High(Owner.FSegments) do
+  begin
+    if Owner.FSegments[I].Kind = skText then Continue;
+    if Owner.FSegments[I].Text = Name then Break;
+    if Owner.HasBinding(Owner.FSegments[I].Text) then
+      Before := Owner.FSegments[I].Text;
+  end;
+  Core := TQueryCore.Create(Binding.ModelClass.Info.TableName, Binding.ModelClass);
+  try
+    if Owner.FScoped and (Before <> '') then
+      Request.Model(Before).LimitToRelated(Core, Plural(Name));
+    Core.AddWhere('and', Binding.ModelClass.Info.TableName + '.' + Binding.Column, '=',
+      Request.Param(Name));
+    Result := Core.First;
+    if Result = nil then
+      Core.MissingModel;
+  finally
+    Core.Free;
+  end;
 end;
 
 function TRoute.HasMiddleware(const Name: string): Boolean;
@@ -599,6 +741,16 @@ begin
   Groups.Delete(Groups.Count - 1);
 end;
 
+class procedure Route.Model(const Param: string; ModelClass: TModelClass; const Column: string);
+begin
+  AddBinding(SharedBindings, Param, ModelClass, Column);
+end;
+
+class procedure Route.ExceptCsrf(const Patterns: array of string);
+begin
+  AddTo(CsrfExceptions, Patterns);
+end;
+
 class procedure Route.Global(const Middleware: array of string);
 begin
   AddTo(GlobalMiddleware, Middleware);
@@ -668,12 +820,21 @@ end;
 
 { Requests }
 
-{ A form of another site cannot know the token of the session. }
+{ A browser says with Sec-Fetch-Site whether a page of this site has sent the request, and no
+  page can change that. Older browsers do not say it, and others do so only with HTTPS. For
+  these there is the token of the session, which a form of another site cannot know. }
 procedure CheckToken(Request: TRequest);
 var
-  Token: string;
+  Token, From: string;
+  I: Integer;
 begin
   if Request.IsMethod('GET') or Request.IsMethod('HEAD') or Request.IsMethod('OPTIONS') then Exit;
+  for I := 0 to High(CsrfExceptions) do
+    if Request.Matches(CsrfExceptions[I]) then Exit;
+  From := LowerCase(Request.Header('Sec-Fetch-Site'));
+  if (From = 'same-origin') or (From = 'same-site') and Env('CSRF_ALLOW_SAME_SITE', False) then Exit;
+  if Env('CSRF_ORIGIN_ONLY', False) then
+    raise EHttp.Create(403, 'The request comes from another site.');
   Token := Request.Input('_token').AsString;
   if Token = '' then
     Token := Request.Header('X-CSRF-TOKEN');
@@ -784,6 +945,9 @@ begin
     Probe.FPath := Found.FPath;
     Probe.FName := Found.FName;
     Probe.FHandler := PassOn;
+    Probe.FSegments := Found.FSegments;
+    Probe.FBindings := Found.FBindings;
+    Probe.FScoped := Found.FScoped;
     for I := 0 to High(Found.FMiddleware) do
       if PlainName(Found.FMiddleware[I]) <> 'throttle' then
         AddTo(Probe.FMiddleware, [Found.FMiddleware[I]]);
@@ -857,6 +1021,8 @@ begin
   Resources.Clear;
   FreeAndNil(FallbackRoute);
   GlobalMiddleware := nil;
+  SharedBindings := nil;
+  CsrfExceptions := nil;
 end;
 
 procedure RegisterMiddleware(const Name: string; Middleware: TMiddleware);
@@ -876,10 +1042,12 @@ end;
 
 { Addresses }
 
-{ A model stands for its key. }
-function KeyText(const Value: TData): string;
+{ A model stands for its key, or for the column that the route names. }
+function KeyText(const Value: TData; const Column: string = ''): string;
 begin
-  if (Value.Kind = dkObject) and (Value.AsObject is TModel) then
+  if (Value.Kind = dkObject) and (Value.AsObject is TModel) and (Column <> '') then
+    Result := TModel(Value.AsObject)[Column].AsString
+  else if (Value.Kind = dkObject) and (Value.AsObject is TModel) then
     Result := TModel(Value.AsObject).Key.AsString
   else
     Result := Value.AsString;
@@ -935,7 +1103,7 @@ begin
         Value := Params[Next];
       Inc(Next);
       Used.Add(Key);
-      Text := KeyText(Value);
+      Text := KeyText(Value, Found.FSegments[I].Column);
       if Text = '' then
         if Found.FSegments[I].Kind = skOptional then
           Break
@@ -964,6 +1132,50 @@ end;
 function RouteUrl(const Name: string): string;
 begin
   Result := RouteUrl(Name, []);
+end;
+
+function HasRoute(const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to Routes.Count - 1 do
+    Result := Result or (TRoute(Routes[I]).FName = Name);
+end;
+
+function SignatureOf(const Address: string): string;
+begin
+  Result := ToHex(HmacSha256(Address, AppKey));
+end;
+
+function SignedUrl(const Name: string; const Params: array of TData; Minutes: Integer): string;
+begin
+  Result := RouteUrl(Name, Params);
+  if Minutes > 0 then
+    Result := Result + IfThen(Pos('?', Result) > 0, '&', '?') + 'expires=' +
+      IntToStr(DateTimeToUnix(Now, False) + Int64(Minutes) * 60);
+  Result := Result + IfThen(Pos('?', Result) > 0, '&', '?') + 'signature=' + SignatureOf(Result);
+end;
+
+function HasValidSignature(Request: TRequest): Boolean;
+var
+  Address: string;
+  At: Integer;
+begin
+  Address := Request.FullUrl;
+  { It is always the last one. What somebody adds behind it is a part of it then. }
+  At := RPos('signature=', Address);
+  Result := (At > 1) and (Address[At - 1] in ['?', '&']) and
+    SameSecret(SignatureOf(Copy(Address, 1, At - 2)), Copy(Address, At + 10, MaxInt)) and
+    (Request.Query['expires'].IsNull or
+    (Request.Query['expires'].AsInteger > DateTimeToUnix(Now, False)));
+end;
+
+function Signed(Request: TRequest; const Next: TNext): TResponse;
+begin
+  if not HasValidSignature(Request) then
+    raise EHttp.Create(403, 'The link is not valid, or no longer.');
+  Result := Next.Call(Request);
 end;
 
 function RedirectRoute(const Name: string; const Params: array of TData): TResponse;
@@ -1073,6 +1285,8 @@ initialization
   Groups := TList.Create;
   Resources := TList.Create;
   RegisterMiddleware('throttle', Throttle);
+  RegisterMiddleware('signed', Signed);
+  FindModel := ModelOfRoute;
   RegisterViewFunction('route', FnRoute);
   RegisterViewFunction('route_is', FnRouteIs);
 
