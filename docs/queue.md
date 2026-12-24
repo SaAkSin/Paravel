@@ -44,6 +44,28 @@ bin/Shop queue:work --queue=high,default --tries=3
 
 새 프로그램을 올린 뒤에는 `queue:restart`로 끝내야 새 코드로 다시 시작합니다. 하던 일은 마치고 끝납니다.
 
+### 차례로 하기
+
+앞의 일이 끝나야 다음 일을 시작합니다. 하나가 실패하면 나머지는 하지 않고, 두 번째 값의 일을 합니다.
+
+```pascal
+Queue.Chain([Download, Resize, Publish], TellAdmin);
+```
+
+### 여러 일을 묶기
+
+여러 프로그램이 나누어 하고, 모두 끝난 때를 압니다. 마이그레이션에서 `Queue.CreateBatchTable`을 부릅니다.
+
+```pascal
+Batch := Queue.Batch(Jobs).Named('가져오기').OnSuccess(TellUser).OnFailure(TellAdmin).Dispatch;
+Percent := Queue.FindBatch(Batch.Id).Progress;
+```
+
+- 끝에 할 일도 큐의 일입니다. 그 안에서 `Batch`로 결과를, `Cause`로 오류를 봅니다.
+- 하나가 실패하면 묶음이 취소됩니다. `AllowFailures`는 계속합니다. 취소되어도 기다리던 일은 실행되므로 `Handle`에서 `Batch.IsCancelled`를 보고 끝내세요.
+- `queue:retry --batch=번호`는 실패한 것만 다시 합니다.
+- `UniqueId`는 체인과 묶음에서 보지 않습니다. 체인을 묶음에 넣을 수는 없습니다.
+
 ## 이벤트
 
 일어난 일을 알리고, 다른 유닛이 듣습니다. `Paravel.Events`를 씁니다.
@@ -62,7 +84,7 @@ Event.Dispatch(Shipped);
 
 `TOrderShipped`는 `TEvent`를 잇고, 듣는 쪽은 `procedure(Event: TEvent)`입니다. `ListenQueued`는 큐에서 실행합니다.
 
-모델이 바뀌는 것만 들으려면 [관찰자](models.md#관찰자)를 쓰세요.
+열려 있는 페이지에도 알리려면 [실시간 방송](realtime.md#실시간-방송)을, 모델이 바뀌는 것만 들으려면 [관찰자](models.md#관찰자)를 쓰세요.
 
 ## 스케줄
 

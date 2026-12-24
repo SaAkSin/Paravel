@@ -167,7 +167,10 @@ User := TUserFactory.Create.Has('posts', TPostFactory.Create, 3).Save;
 | 준비 | 확인 |
 | --- | --- |
 | 필요 없음 | `AssertMailSent('TWelcome', 'kim@example.com')`, `AssertNothingMailed` |
-| `Queue.Fake` | `AssertPushed(TSendReport)`, `AssertNothingPushed` |
+| `Queue.Fake` | `AssertPushed(TSendReport)`, `AssertChained`, `AssertBatched('가져오기')`, `AssertNothingPushed` |
+| `Notify.Fake` | `AssertNotified(User, TInvoicePaid, 'mail')`, `AssertNothingNotified` |
+| `Broadcast.Fake` | `AssertBroadcast('OrderShipped', 'private-orders.5')`, `AssertNothingBroadcast` |
+| `Ai.Fake(TCoach, ['잘했다.'])` | `AssertPrompted(TCoach, '*통화*')`, `AssertNothingPrompted` |
 | `Event.Fake` | `AssertDispatched(TOrderShipped)` |
 | `Http.Fake('api.example.com/*', Pairs(['id', 5]))` | `AssertHttpSent('*/orders', 'POST')`, `AssertNothingHttpSent` |
 | `Storage.Fake('s3')` | `Storage.Disk('s3').Exists('a.jpg')` |
