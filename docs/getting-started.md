@@ -58,6 +58,13 @@ fpc -Mdelphi -Fcutf8 -Fu/path/to/Paravel/src -Fu/path/to/Paravel/vendor/lnet \
   -Fi/path/to/Paravel/vendor/lnet Notes.dpr
 ```
 
+아띠 스튜디오의 명령 `arti`를 쓰면 저장소를 직접 받지 않아도 됩니다. 프로젝트 폴더에서 실행하면 Paravel의 버전을 `arti.json`과 `arti.lock`에 고정하고, 검색 경로를 `arti.cfg`에 적습니다([패키지 설치](https://github.com/SaAkSin/arti-studio/blob/main/docs/arti.md)).
+
+```sh
+arti add saaksin/paravel
+fpc @arti.cfg -Mdelphi -Fcutf8 Notes.dpr
+```
+
 ## 프로젝트 폴더를 찾는 순서
 
 실행 파일은 `.env`나 `resources/views`가 있는 폴더를 프로젝트 폴더로 봅니다.
