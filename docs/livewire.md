@@ -78,7 +78,7 @@ end.
 | 종류 | 예 |
 | --- | --- |
 | 숫자, 글, 참과 거짓 | `Integer`, `Int64`, `Double`, `string`, `Boolean` |
-| 날짜 | `TDateTime`. 비어 있으면 0입니다. 시각이 없으면 `<input type="date">`에 맞습니다. |
+| 날짜 | `TDateTime`. 비어 있으면 Pascal에서는 0, 뷰와 입력 검사에서는 `null`입니다. 시각이 없으면 `<input type="date">`에 맞습니다. |
 | 열거형 | `(Small, Large)`는 `Small`, `Large`라는 글이 됩니다. |
 | 모델 | 저장된 모델. 브라우저에는 키만 가고, 요청마다 다시 읽습니다. |
 

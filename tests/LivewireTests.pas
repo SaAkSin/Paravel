@@ -47,6 +47,7 @@ type
     procedure Rename(const Text: string);
     procedure Join(const Args: TData);
     procedure Save;
+    procedure Plan;
     procedure Leave;
     procedure Quiet;
     procedure Clear;
@@ -136,6 +137,7 @@ begin
   Bind('tags', FTags);
   Locked(['owner']);
   Url('newTitle', 'q');
+  Action('plan', Plan);
   Rules(['newTitle', 'required|max:5']);
 end;
 
@@ -179,6 +181,12 @@ begin
   Inc(FCount, 100);
   Dispatch('saved', ['id', 5]);
   Js('window.saved = true');
+end;
+
+procedure TPad.Plan;
+begin
+  Validate(['day', 'required|date']);
+  Inc(FCount);
 end;
 
 procedure TPad.Leave;
@@ -515,6 +523,11 @@ begin
   Check(Pos('<em>', Effects['html'].AsString) = 0, 'no error any more');
   CheckEquals('[{"name":"saved","params":{"id":5}}]', ToJson(Effects['dispatches']), 'dispatched');
   CheckHas('window.saved', ToJson(Effects['xjs']), 'JavaScript');
+  Send(Pad, Change('day', ''), ['plan', None]);
+  Check(ParseJson(Pad)['memo']['errors'].Has('day'), 'a date that is missing');
+  Send(Pad, Change('day', '2026-12-25'), ['plan', None]);
+  CheckEquals(101, ValueOf(Pad, 'count').AsInteger, 'a date');
+  Check(not ParseJson(Pad)['memo']['errors'].Has('day'), 'without an error');
   Send(Pad, TData.Map, ['leave', None]);
   CheckHas('localhost', Effects['redirect'].AsString, 'another page');
   CheckEquals('true', ToJson(Effects['redirectUsingNavigate']), 'without loading all');
@@ -537,7 +550,7 @@ begin
   CheckEquals(419, Status, 'a method that is no action');
   Send(Pad, TData.Map, ['add', None]);
   CheckEquals(419, Status, 'an action without its value');
-  Changed := Pad.Replace('"count":100', '"count":999');
+  Changed := Pad.Replace('"count":101', '"count":999');
   Check(Changed <> Pad, 'the count is there');
   Send(Changed, TData.Map, []);
   CheckEquals(419, Status, 'a changed snapshot');

@@ -559,7 +559,11 @@ begin
       if IsDate(Prop) then
       begin
         Date := GetFloatProp(Component, Prop);
-        Result := Date;
+        { No date, so that the rule required finds it missing }
+        if Date = 0 then
+          Result := TData.Null
+        else
+          Result := Date;
       end
       else
       begin
