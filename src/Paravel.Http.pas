@@ -33,6 +33,8 @@ type
     function MimeType: string;
     { From MimeType if that is known: jpg }
     function Extension: string;
+    { The size of a picture in pixels, or False }
+    function PictureSize(out Width, Height: Integer): Boolean;
     { Writes it into storage/app and Dir with a new name, and returns that name
       with Dir. 'public/...' can be reached by browsers when public/storage is a
       link to it. }
@@ -44,6 +46,38 @@ type
     property ClientType: string read FContentType;
     property Content: string read FContent;
     property Size: Int64 read GetSize;
+  end;
+
+  TRequest = class;
+
+  { A form with its rules, so that they are not in the controller:
+
+      TStorePost = class(TFormRequest)
+      public
+        function Rules: TStringArray; override;
+      end;
+
+      Input := TStorePost.Validate(Request); }
+  TFormRequest = class
+  private
+    FRequest: TRequest;
+    FInput: TData;
+  public
+    constructor Create(ARequest: TRequest); virtual;
+    { False is an answer with the status 403. }
+    function Authorize: Boolean; virtual;
+    { Changes Input before the rules see it }
+    procedure Prepare; virtual;
+    { Names of fields and rules in turn: ['title', 'required|max:255'] }
+    function Rules: TStringArray; virtual; abstract;
+    function Messages: TStringArray; virtual;
+    { More checks after the rules: Errors.Add('title', '...') }
+    procedure Check(Errors: TErrorBag); virtual;
+    { The last change to what Validate returns }
+    procedure Passed(var Valid: TData); virtual;
+    class function Validate(Request: TRequest): TData;
+    property Request: TRequest read FRequest;
+    property Input: TData read FInput write FInput;
   end;
 
   TRequest = class(TDataObject)
@@ -107,6 +141,9 @@ type
       rule: Request.Validate(['title', 'required|max:255']) }
     function Validate(const Rules: array of string): TData; overload;
     function Validate(const Rules, Messages: array of string): TData; overload;
+    { The first of Names that the browser asks for, or the first one:
+        Lang.SetLocale(Request.PreferredLanguage(['en', 'ko'])); }
+    function PreferredLanguage(const Names: array of string): string;
     function Ip: string;
     function UserAgent: string;
     function IsSecure: Boolean;
@@ -404,7 +441,92 @@ begin
   WriteFileText(BasePath('storage/app/' + Result), FContent);
 end;
 
+function TUploadedFile.PictureSize(out Width, Height: Integer): Boolean;
+var
+  Kind, Part: string;
+  At, Size: Integer;
+
+  { A number of several bytes, with the largest one first or last }
+  function Number(Index, Count: Integer; LargeFirst: Boolean): Integer;
+  var
+    I: Integer;
+  begin
+    Result := 0;
+    if Index + Count - 1 > Length(FContent) then Exit;
+    for I := 0 to Count - 1 do
+      if LargeFirst then
+        Result := Result shl 8 or Ord(FContent[Index + I])
+      else
+        Result := Result or Ord(FContent[Index + I]) shl (8 * I);
+  end;
+
+begin
+  Width := 0;
+  Height := 0;
+  Kind := MimeType;
+  if Kind = 'image/png' then
+  begin
+    Width := Number(17, 4, True);
+    Height := Number(21, 4, True);
+  end
+  else if Kind = 'image/gif' then
+  begin
+    Width := Number(7, 2, False);
+    Height := Number(9, 2, False);
+  end
+  else if Kind = 'image/bmp' then
+  begin
+    Width := Number(19, 4, False);
+    { Less than zero when the first line is at the top }
+    Height := Abs(Number(23, 4, False));
+  end
+  else if Kind = 'image/webp' then
+  begin
+    Part := Copy(FContent, 13, 4);
+    if Part = 'VP8 ' then
+    begin
+      Width := Number(27, 2, False) and $3FFF;
+      Height := Number(29, 2, False) and $3FFF;
+    end
+    else if Part = 'VP8L' then
+    begin
+      Width := Number(22, 2, False) and $3FFF + 1;
+      Height := Number(23, 3, False) shr 6 and $3FFF + 1;
+    end
+    else if Part = 'VP8X' then
+    begin
+      Width := Number(25, 3, False) + 1;
+      Height := Number(28, 3, False) + 1;
+    end;
+  end
+  else if Kind = 'image/jpeg' then
+  begin
+    { Parts with a length, until the one that describes the picture }
+    At := 3;
+    while (At + 8 <= Length(FContent)) and (FContent[At] = #$FF) do
+    begin
+      if FContent[At + 1] = #$FF then
+      begin
+        Inc(At);
+        Continue;
+      end;
+      if (FContent[At + 1] in [#$C0..#$CF]) and not (FContent[At + 1] in [#$C4, #$C8, #$CC]) then
+      begin
+        Height := Number(At + 5, 2, True);
+        Width := Number(At + 7, 2, True);
+        Break;
+      end;
+      Size := Number(At + 2, 2, True);
+      if Size < 2 then Break;
+      Inc(At, Size + 2);
+    end;
+  end;
+  Result := (Width > 0) and (Height > 0);
+end;
+
 function TUploadedFile.GetMember(const Name: string; out Value: TData): Boolean;
+var
+  Width, Height: Integer;
 begin
   Result := True;
   if Name = 'size' then
@@ -413,6 +535,17 @@ begin
     Value := Extension
   else if Name = 'name' then
     Value := FClientName
+  else if Name = 'mime' then
+    Value := MimeType
+  else if (Name = 'width') or (Name = 'height') then
+  begin
+    if not PictureSize(Width, Height) then
+      Value := 0
+    else if Name = 'width' then
+      Value := Width
+    else
+      Value := Height;
+  end
   else
     Result := inherited GetMember(Name, Value);
 end;
@@ -906,6 +1039,93 @@ end;
 function TRequest.Validate(const Rules, Messages: array of string): TData;
 begin
   Result := ValidateData(All, Rules, Messages);
+end;
+
+function TRequest.PreferredLanguage(const Names: array of string): string;
+var
+  Part, Name, Wanted: string;
+  Best, Weight: Double;
+  At: Integer;
+begin
+  Result := '';
+  if Length(Names) > 0 then
+    Result := Names[0];
+  Best := 0;
+  { ko-KR,ko;q=0.9,en;q=0.8 }
+  for Part in SplitText(Header('Accept-Language'), ',') do
+  begin
+    At := Pos(';q=', LowerCase(Part));
+    Weight := 1;
+    Wanted := Trim(Part);
+    if At > 0 then
+    begin
+      Weight := StrToFloatDef(Trim(Copy(Part, At + 3, MaxInt)), 0, PlainFormat);
+      Wanted := Trim(Copy(Part, 1, At - 1));
+    end;
+    if Weight <= Best then Continue;
+    Wanted := LowerCase(StringReplace(Wanted, '_', '-', [rfReplaceAll]));
+    for Name in Names do
+      if (Wanted = LowerCase(StringReplace(Name, '_', '-', [rfReplaceAll]))) or
+        (Copy(Wanted, 1, 2) = LowerCase(Copy(Name, 1, 2))) and
+        ((Length(Wanted) = 2) or (Length(Name) = 2)) then
+      begin
+        Best := Weight;
+        Result := Name;
+        Break;
+      end;
+  end;
+end;
+
+{ TFormRequest }
+
+constructor TFormRequest.Create(ARequest: TRequest);
+begin
+  inherited Create;
+  FRequest := ARequest;
+  FInput := ARequest.All;
+end;
+
+function TFormRequest.Authorize: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TFormRequest.Prepare;
+begin
+end;
+
+function TFormRequest.Messages: TStringArray;
+begin
+  Result := nil;
+end;
+
+procedure TFormRequest.Check(Errors: TErrorBag);
+begin
+end;
+
+procedure TFormRequest.Passed(var Valid: TData);
+begin
+end;
+
+class function TFormRequest.Validate(Request: TRequest): TData;
+var
+  Form: TFormRequest;
+  Errors: TErrorBag;
+begin
+  Form := Create(Request);
+  try
+    if not Form.Authorize then
+      raise EHttp.Create(403);
+    Form.Prepare;
+    Errors := TErrorBag.Create;
+    Result := CheckData(Form.Input, Form.Rules, Form.Messages, Errors);
+    Form.Check(Errors);
+    if Errors.Any then
+      raise EValidation.Create(Errors.Messages);
+    Form.Passed(Result);
+  finally
+    Form.Free;
+  end;
 end;
 
 { Anybody can send X-Forwarded-For. It only counts from the proxies that .env

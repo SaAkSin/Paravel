@@ -66,7 +66,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
   Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
-  Paravel.Crypto, Paravel.Cors, Paravel.Logging;
+  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging;
 
 type
   TNamedCommand = record
@@ -467,6 +467,7 @@ begin
     end;
     ClearRequestShare;
     Logger.ClearShared;
+    Lang.SetLocale('');
     SetCurrentRequest(nil);
     Statements := nil;
     Scope.Free;
@@ -894,7 +895,23 @@ begin
   end;
 end;
 
+{ locale:en,ko chooses one of these languages: the one in the session as locale, or the one
+  that the browser asks for, or the first one. }
+function ChooseLocale(Request: TRequest; const Next: TNext): TResponse;
+var
+  Wanted: string;
+begin
+  Wanted := '';
+  if not Request.Stateless then
+    Wanted := Request.Session['locale'].AsString;
+  if (Wanted = '') or (IndexStr(Wanted, Next.Args) < 0) then
+    Wanted := Request.PreferredLanguage(Next.Args);
+  Lang.SetLocale(Wanted);
+  Result := Next.Call(Request);
+end;
+
 initialization
+  RegisterMiddleware('locale', ChooseLocale);
   InitCriticalSection(OutputLock);
   InitCriticalSection(TraceLock);
   SetTextCodePage(Output, CP_UTF8);

@@ -134,7 +134,8 @@ function AskForLogin(Request: TRequest): TResponse;
 implementation
 
 uses
-  DateUtils, Classes, base64, Paravel.Crypto, Paravel.Session, Paravel.Routing, Paravel.View;
+  DateUtils, Classes, base64, Paravel.Crypto, Paravel.Session, Paravel.Routing, Paravel.View,
+  Paravel.Validation;
 
 const
   LoginName = 'login_id';
@@ -846,7 +847,17 @@ begin
   Result := Found;
 end;
 
+{ The rule current_password }
+function CurrentPassword(const Field: string; const Value: TData; const Args: TStringArray;
+  const Input: TData): string;
+begin
+  Result := '';
+  if not Auth.Check or not Hash.Check(Value.AsString, Auth.User['password'].AsString) then
+    Result := RuleMessage('current_password');
+end;
+
 initialization
+  RegisterRule('current_password', CurrentPassword);
   FindUser := UserOfRequest;
   RegisterMiddleware('auth', OnlyUsers);
   RegisterMiddleware('guest', OnlyGuests);

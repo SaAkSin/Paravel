@@ -100,7 +100,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} Classes, DateUtils, StrUtils, Process, Paravel.Database, Paravel.Cache,
-  Paravel.Logging, Paravel.Application;
+  Paravel.Lang, Paravel.Logging, Paravel.Application;
 
 var
   Tasks: TList;
@@ -462,6 +462,7 @@ begin
     Lock := nil;
     DB.RollbackAll;
     Logger.ClearShared;
+    Lang.SetLocale('');
     Scope.Free;
   end;
 end;

@@ -119,7 +119,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Classes, TypInfo, DateUtils, Math, Paravel.Model,
-  Paravel.Logging, Paravel.Application;
+  Paravel.Lang, Paravel.Logging, Paravel.Application;
 
 type
   TQueueRoute = record
@@ -709,6 +709,7 @@ begin
     end;
   finally
     Logger.ClearShared;
+    Lang.SetLocale('');
     Scope.Free;
   end;
 end;
