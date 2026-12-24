@@ -8,6 +8,8 @@ OUT=build/tests
 # Free Pascal can crash when some of the old units no longer fit.
 rm -rf "$OUT"
 mkdir -p "$OUT/units" "$OUT/work"
+# The environment goes before what a test sets.
+unset ANTHROPIC_API_KEY AI_URL AI_MODEL AI_EFFORT
 compile -gl -Cr -Co -FU"$OUT/units" -FE"$OUT" tests/ParavelTests.dpr
 "$OUT/ParavelTests" "$OUT/work"
 

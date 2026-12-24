@@ -40,7 +40,8 @@ interface
 
 uses
   Paravel.Application, SysUtils, Classes, fpcunit, Paravel.Support, Paravel.Server,
-  Paravel.Model, Paravel.Queue, Paravel.Events, Paravel.Notifications, Paravel.TestRunner;
+  Paravel.Model, Paravel.Queue, Paravel.Events, Paravel.Notifications, Paravel.Ai,
+  Paravel.TestRunner;
 
 type
   { For tests/Unit: Check, CheckEquals and so on, as in DUnit. Models and views live until
@@ -178,6 +179,9 @@ type
     { After Broadcast.Fake. Channel can be '' for any. }
     procedure AssertBroadcast(const Event: string; const Channel: string = '');
     procedure AssertNothingBroadcast;
+    { After Ai.Fake. Text can have * for any text. }
+    procedure AssertPrompted(Agent: TAgentClass; const Text: string = '*');
+    procedure AssertNothingPrompted;
     { After Event.Fake }
     procedure AssertDispatched(EventClass: TEventClass; Count: Integer = -1);
     { After Http.Fake. Url can have * for any text. }
@@ -606,6 +610,7 @@ begin
     Queue.StopFaking;
     Notify.StopFaking;
     Broadcast.StopFaking;
+    Ai.StopFaking;
     Event.StopFaking;
     Http.StopFaking;
     Storage.StopFaking;
@@ -1064,6 +1069,23 @@ procedure TFeatureTestCase.AssertNothingNotified;
 begin
   if Notify.Sent.Count > 0 then
     Fail('There are notifications: ' + ToJson(Notify.Sent));
+end;
+
+procedure TFeatureTestCase.AssertPrompted(Agent: TAgentClass; const Text: string);
+var
+  I: Integer;
+begin
+  for I := 0 to Ai.Prompted.Count - 1 do
+    if (Ai.Prompted.At(I)['agent'].AsString = Agent.ClassName) and
+      MatchesPattern(Text, Ai.Prompted.At(I)['prompt'].AsString) then Exit;
+  Fail(Format('%s was not asked "%s". The prompts: %s', [Agent.ClassName, Text,
+    ToJson(Ai.Prompted)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingPrompted;
+begin
+  if Ai.Prompted.Count > 0 then
+    Fail('There are prompts: ' + ToJson(Ai.Prompted));
 end;
 
 procedure TFeatureTestCase.AssertBroadcast(const Event, Channel: string);

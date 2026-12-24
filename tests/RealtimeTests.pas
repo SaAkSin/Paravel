@@ -5,14 +5,26 @@ unit RealtimeTests;
 
 interface
 
+uses
+  Paravel.Server;
+
 procedure TestStreams;
 procedure TestLivewireStream;
 procedure TestBroadcast;
 
+{ A server for a test, with the routes of all tests }
+procedure StartServer;
+procedure StopServer;
+{ Asks for a page like a browser, and hangs up as soon as Text has come }
+procedure CloseEarly(const Path, Text: string);
+
+var
+  Server: TWebServer;
+
 implementation
 
 uses
-  SysUtils, Classes, ssockets, Testing, Paravel.Support, Paravel.Server, Paravel.Http,
+  SysUtils, Classes, ssockets, Testing, Paravel.Support, Paravel.Http,
   Paravel.Routing, Paravel.Application, Paravel.HttpClient, Paravel.Livewire,
   Paravel.Model, Paravel.Events, Paravel.Queue, Paravel.Notifications, Paravel.Broadcast,
   Paravel.Database;
@@ -84,7 +96,6 @@ type
   end;
 
 var
-  Server: TWebServer;
   Loop: TLoop;
   { What the streams have done }
   Written: Integer;
@@ -243,6 +254,19 @@ begin
     Got := Socket.Read(Buffer, SizeOf(Buffer));
     if Got <= 0 then Exit;
     Result := Result + Copy(Buffer, 1, Got);
+  end;
+end;
+
+procedure CloseEarly(const Path, Text: string);
+var
+  Socket: TInetSocket;
+begin
+  Socket := Connect;
+  try
+    SendText(Socket, 'GET ' + Path + ' HTTP/1.1'#13#10'Host: a'#13#10#13#10);
+    ReadTo(Socket, Text);
+  finally
+    Socket.Free;
   end;
 end;
 
