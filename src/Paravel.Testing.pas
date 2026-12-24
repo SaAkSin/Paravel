@@ -175,6 +175,9 @@ type
     procedure AssertNotified(User: TModel; Notification: TNotificationClass;
       const Channel: string = '');
     procedure AssertNothingNotified;
+    { After Broadcast.Fake. Channel can be '' for any. }
+    procedure AssertBroadcast(const Event: string; const Channel: string = '');
+    procedure AssertNothingBroadcast;
     { After Event.Fake }
     procedure AssertDispatched(EventClass: TEventClass; Count: Integer = -1);
     { After Http.Fake. Url can have * for any text. }
@@ -191,7 +194,7 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
-  Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail,
+  Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient, Paravel.Mail,
   Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
@@ -602,6 +605,7 @@ begin
     Mail.StopFaking;
     Queue.StopFaking;
     Notify.StopFaking;
+    Broadcast.StopFaking;
     Event.StopFaking;
     Http.StopFaking;
     Storage.StopFaking;
@@ -1060,6 +1064,29 @@ procedure TFeatureTestCase.AssertNothingNotified;
 begin
   if Notify.Sent.Count > 0 then
     Fail('There are notifications: ' + ToJson(Notify.Sent));
+end;
+
+procedure TFeatureTestCase.AssertBroadcast(const Event, Channel: string);
+var
+  I, J: Integer;
+  Item: TData;
+begin
+  for I := 0 to Broadcast.Sent.Count - 1 do
+  begin
+    Item := Broadcast.Sent.At(I);
+    if Item['event'].AsString <> Event then Continue;
+    if Channel = '' then Exit;
+    for J := 0 to Item['channels'].Count - 1 do
+      if Item['channels'].At(J).AsString = Channel then Exit;
+  end;
+  Fail(Format('%s was not broadcast%s. The events: %s', [Event, IfThen(Channel <> '', ' on ' +
+    Channel), ToJson(Broadcast.Sent)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingBroadcast;
+begin
+  if Broadcast.Sent.Count > 0 then
+    Fail('There are events for browsers: ' + ToJson(Broadcast.Sent));
 end;
 
 procedure TFeatureTestCase.AssertNothingPushed;

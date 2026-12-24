@@ -55,6 +55,8 @@ function Option(const Args: TStringArray; const Name, Default: string): string;
 function HasOption(const Args: TStringArray; const Name: string): Boolean;
 { Writes a line for whoever has called the command }
 procedure Say(const Text: string);
+{ Writes a line of the file .env, in the place of an older one with this name }
+procedure WriteEnv(const Name, Value: string);
 { Finds the directory of the project: the one with resources/views or .env }
 procedure FindBase;
 { The same as Logger.Write of Paravel.Logging }
@@ -736,11 +738,37 @@ begin
     Say('The program was not down.');
 end;
 
-procedure KeyGenerate(const Args: TStringArray);
+procedure WriteEnv(const Name, Value: string);
 var
-  Key, Name, Text: string;
+  FileName, Text: string;
   Lines: TStringList;
   I, At: Integer;
+begin
+  FileName := BasePath('.env');
+  Text := '';
+  if FileExists(FileName) then
+    Text := ReadFileText(FileName);
+  Lines := TStringList.Create;
+  try
+    Lines.LineBreak := #10;
+    Lines.Text := Text;
+    At := -1;
+    for I := 0 to Lines.Count - 1 do
+      if StartsWith(Name + '=', Trim(Lines[I])) then
+        At := I;
+    if At < 0 then
+      Lines.Add(Name + '=' + Value)
+    else
+      Lines[At] := Name + '=' + Value;
+    WriteFileText(FileName, Lines.Text);
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure KeyGenerate(const Args: TStringArray);
+var
+  Key: string;
 begin
   Key := Crypt.NewKey;
   if HasOption(Args, 'show') then
@@ -752,26 +780,7 @@ begin
   if (Env('APP_KEY') <> '') and not HasOption(Args, 'force') then
     raise EParavel.Create('.env has an APP_KEY already. What was encrypted with it cannot be ' +
       'read with another one. Add --force to replace it anyway.');
-  Name := BasePath('.env');
-  Text := '';
-  if FileExists(Name) then
-    Text := ReadFileText(Name);
-  Lines := TStringList.Create;
-  try
-    Lines.LineBreak := #10;
-    Lines.Text := Text;
-    At := -1;
-    for I := 0 to Lines.Count - 1 do
-      if StartsWith('APP_KEY=', Trim(Lines[I])) then
-        At := I;
-    if At < 0 then
-      Lines.Add('APP_KEY=' + Key)
-    else
-      Lines[At] := 'APP_KEY=' + Key;
-    WriteFileText(Name, Lines.Text);
-  finally
-    Lines.Free;
-  end;
+  WriteEnv('APP_KEY', Key);
   Say('APP_KEY is in .env now.');
 end;
 

@@ -36,10 +36,24 @@ type
   TEvent = class(TDataObject)
   private
     FStopped: Boolean;
+    FExceptSocket: string;
   public
     { The listeners after this one are not called. }
     procedure Stop;
     property Stopped: Boolean read FStopped;
+
+    { The channels whose browsers get it after the listeners, see Paravel.Broadcast. None
+      without a change }
+    function BroadcastOn: TStringArray; virtual;
+    { Its name for the browser: OrderShipped for TOrderShipped }
+    function BroadcastAs: string; virtual;
+    { The published properties, and models with their columns that are not hidden }
+    function BroadcastWith: TData; virtual;
+    { Without the queue }
+    function BroadcastNow: Boolean; virtual;
+    { Leaves out the browser that has sent this request, because it knows already }
+    procedure ToOthers;
+    property ExceptSocket: string read FExceptSocket write FExceptSocket;
   end;
   {$M-}
   TEventClass = class of TEvent;
@@ -62,10 +76,15 @@ type
     class procedure StopFaking; static;
   end;
 
+var
+  { Set by Paravel.Broadcast }
+  OnBroadcast: procedure(Event: TEvent) = nil;
+  OnToOthers: procedure(Event: TEvent) = nil;
+
 implementation
 
 uses
-  Paravel.Queue;
+  TypInfo, Paravel.Model, Paravel.Queue;
 
 type
   TNamedListener = record
@@ -94,6 +113,59 @@ var
 procedure TEvent.Stop;
 begin
   FStopped := True;
+end;
+
+function TEvent.BroadcastOn: TStringArray;
+begin
+  Result := nil;
+end;
+
+function TEvent.BroadcastAs: string;
+begin
+  Result := ClassName;
+  if (Length(Result) > 1) and (Result[1] = 'T') and (Result[2] in ['A'..'Z']) then
+    Delete(Result, 1, 1);
+end;
+
+function TEvent.BroadcastWith: TData;
+var
+  List: PPropList;
+  I, Count: Integer;
+  Item: TObject;
+begin
+  Result := PackObject(Self);
+  if ClassInfo = nil then Exit;
+  Count := GetPropList(PTypeInfo(ClassInfo), List);
+  if Count = 0 then Exit;
+  try
+    for I := 0 to Count - 1 do
+      if List^[I]^.PropType^.Kind = tkClass then
+      begin
+        Item := GetObjectProp(Self, List^[I]);
+        if Item is TModel then
+          Result[SnakeCase(List^[I]^.Name)] := TModel(Item).ToData;
+      end;
+  finally
+    FreeMem(List);
+  end;
+end;
+
+function TEvent.BroadcastNow: Boolean;
+begin
+  Result := False;
+end;
+
+procedure NeedBroadcast(Item: TEvent);
+begin
+  if not Assigned(OnBroadcast) then
+    raise EParavel.CreateFmt('%s goes to browsers, so the program needs Paravel.Broadcast in ' +
+      'its uses.', [Item.ClassName]);
+end;
+
+procedure TEvent.ToOthers;
+begin
+  NeedBroadcast(Self);
+  OnToOthers(Self);
 end;
 
 procedure TCallListener.Handle;
@@ -171,6 +243,9 @@ begin
       Queue.Push(Job);
     end;
   end;
+  if Event.Stopped or (Event.BroadcastOn = nil) then Exit;
+  NeedBroadcast(Event);
+  OnBroadcast(Event);
 end;
 
 class function Event.HasListeners(EventClass: TEventClass): Boolean;

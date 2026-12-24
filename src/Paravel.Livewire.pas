@@ -99,6 +99,7 @@ type
     procedure NeedValue(const Name: string);
     function IsProtected(const Name: string): Boolean;
     procedure Change(const Path: string; const Value: TData);
+    function EventName(const Name: string): string;
     procedure Run(const List: TNamedActions; const Name: string; const Args: TData);
     procedure Call(const Name: string; const Args: TData);
     procedure CallUpdated(const Name: string);
@@ -131,7 +132,9 @@ type
     procedure Action(const Name: string; Method: TLivewireIdAction); overload;
     procedure Action(const Name: string; Method: TLivewireTextAction); overload;
     procedure Action(const Name: string; Method: TLivewireDataAction); overload;
-    { Runs the method when any component or script dispatches the event }
+    (* Runs the method when any component or script dispatches the event. One from the server
+      comes with Laravel Echo, see Paravel.Broadcast. A value in braces is put in:
+        Listen('echo-private:orders.{orderId},.OrderShipped', Reload) *)
     procedure Listen(const Event: string; Method: TLivewireAction); overload;
     procedure Listen(const Event: string; Method: TLivewireIdAction); overload;
     procedure Listen(const Event: string; Method: TLivewireTextAction); overload;
@@ -1119,13 +1122,31 @@ begin
     raise EHttp.Create(419, Format('"%s" of %s has no parts.', [Name, FName]));
 end;
 
+(* echo:orders.{orderId} -> echo:orders.5 *)
+function TLivewireComponent.EventName(const Name: string): string;
+var
+  Start, Stop: Integer;
+  Value: string;
+begin
+  Result := Name;
+  repeat
+    Start := Pos('{', Result);
+    Stop := Pos('}', Result);
+    if (Start = 0) or (Stop < Start) then Exit;
+    Value := Copy(Result, Start + 1, Stop - Start - 1);
+    NeedValue(Value);
+    Result := Copy(Result, 1, Start - 1) + StringReplace(GetValue(Value).AsString, '{', '',
+      [rfReplaceAll]) + Copy(Result, Stop + 1, MaxInt);
+  until False;
+end;
+
 procedure TLivewireComponent.Run(const List: TNamedActions; const Name: string;
   const Args: TData);
 var
   I: Integer;
 begin
   for I := 0 to High(List) do
-    if List[I].Name = Name then
+    if EventName(List[I].Name) = Name then
     begin
       if List[I].Kind in [akId, akText] then
         if Args.Count = 0 then
@@ -1309,7 +1330,7 @@ begin
   begin
     List := TData.List;
     for I := 0 to High(FListeners) do
-      List.Add(FListeners[I].Name);
+      List.Add(EventName(FListeners[I].Name));
     if List.Count > 0 then
       Effects['listeners'] := List;
     List := TData.Map;

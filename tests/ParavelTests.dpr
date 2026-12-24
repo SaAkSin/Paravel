@@ -540,6 +540,8 @@ begin
   Run('batches', TestBatches);
   Run('notifications', TestNotifications);
   Run('streams', TestStreams);
+  Run('livewire streams', TestLivewireStream);
+  Run('broadcast', TestBroadcast);
   { Last, because it needs a database of its own }
   if Driver = '' then
     Run('testing', TestTesting);

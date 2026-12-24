@@ -91,7 +91,8 @@ type
     function ToMail(const Receiver: TData): TMailable; virtual;
     { A map }
     function ToDatabase(const Receiver: TData): TData; virtual;
-    { What a browser gets at once. Without it, ToDatabase }
+    { What a browser gets at once, in the private channel user.5 for the user 5. See
+      Paravel.Broadcast. Without it, ToDatabase }
     function ToBroadcast(const Receiver: TData): TData; virtual;
     function ToSlack(const Receiver: TData): TSlackMessage; virtual;
     { For the channels of RegisterChannel }
@@ -171,7 +172,7 @@ procedure RegisterChannel(const Name: string; Channel: TNotifyChannel);
 implementation
 
 uses
-  StrUtils, Paravel.Database, Paravel.Queue, Paravel.HttpClient, Paravel.Lang, Paravel.View;
+  StrUtils, Paravel.Broadcast, Paravel.Database, Paravel.Queue, Paravel.HttpClient, Paravel.Lang, Paravel.View;
 
 type
   TNamedChannel = record
@@ -529,12 +530,30 @@ begin
     raise EParavel.Create('Slack did not take the message: ' + Answer.Json('error').AsString);
 end;
 
+{ As Laravel names it, so that Echo.private('user.5').notification(...) hears it }
+procedure ToBrowsers(const Kind: string; const Address, Content: TData);
+var
+  Owner, Key: string;
+  Data: TData;
+begin
+  SplitOwner(Address, Owner, Key);
+  Data := TData.Map;
+  if Content.Kind = dkMap then
+    Data := Content.Copy;
+  Data['id'] := RandomToken(16);
+  Data['type'] := Kind;
+  Broadcast.Send([PrivateChannel(Owner + '.' + Key)],
+    'Illuminate\Notifications\Events\BroadcastNotificationCreated', Data);
+end;
+
 procedure Deliver(const Kind, Channel: string; const Address, Content: TData);
 var
   I: Integer;
 begin
   if Channel = 'database' then
     ToTable(Kind, Address, Content)
+  else if Channel = 'broadcast' then
+    ToBrowsers(Kind, Address, Content)
   else if Channel = 'slack' then
     ToSlackServer(Address, Content)
   else
@@ -607,7 +626,7 @@ begin
     if Channel = 'database' then
       Content := Notification.ToDatabase(Receiver)
     else if Channel = 'broadcast' then
-      Content := Pairs(['type', Notification.ClassName, 'data', Notification.ToBroadcast(Receiver)])
+      Content := Notification.ToBroadcast(Receiver)
     else if Channel = 'slack' then
     begin
       Slack := Notification.ToSlack(Receiver);
