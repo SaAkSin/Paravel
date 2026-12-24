@@ -33,6 +33,8 @@ type
     procedure Flash(const Name: string; const Value: TData);
     { Keeps what was flashed for one more request }
     procedure Reflash;
+    { Forgets what was flashed in this request, when it has been shown already }
+    procedure DropFlash;
     { Forgets everything }
     procedure Flush;
     { Another number for the same values. Do it when somebody logs in, so that a
@@ -239,6 +241,15 @@ begin
   for I := 0 to FOld.Count - 1 do
     if FNew.IndexOf(FOld[I]) < 0 then
       FNew.Add(FOld[I]);
+end;
+
+procedure TSession.DropFlash;
+var
+  I: Integer;
+begin
+  for I := 0 to FNew.Count - 1 do
+    FData.Remove(FNew[I]);
+  FNew.Clear;
 end;
 
 procedure TSession.Flush;

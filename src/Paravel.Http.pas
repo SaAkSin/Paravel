@@ -154,6 +154,8 @@ type
     property Headers: THeaders read FHeaders;
     { '' for other responses }
     property ViewName: string read FView;
+    { The variables for the view }
+    property ViewData: TData read FData;
     property FileName: string read FFileName;
   end;
 
@@ -177,6 +179,14 @@ procedure Abort(Status: Integer; const Text: string = '');
 { The request of this thread, or nil }
 function CurrentRequest: TRequest;
 procedure SetCurrentRequest(Value: TRequest);
+{ $errors and $request for the views of this request }
+procedure ShareForViews;
+
+type
+  TPageFilter = function(const Html: string): string;
+var
+  { Gets every page that a view has made. Paravel.Livewire adds its script. }
+  PageFilter: TPageFilter = nil;
 
 { /posts -> http://localhost:8000/posts }
 function FullAddress(const Path: string): string;
@@ -1010,22 +1020,27 @@ begin
   Result := Self;
 end;
 
-procedure TResponse.Prepare;
+procedure ShareForViews;
 var
   Errors: TErrorBag;
 begin
+  if Current = nil then Exit;
+  Errors := TErrorBag.Create;
+  { A browser without a cookie has no messages, and needs no session for it. }
+  if not Current.FStateless and (Current.HasSession or
+    (Current.Cookie(Env('SESSION_COOKIE', 'paravel_session')) <> '')) then
+    Errors.AddAll(Current.Session['errors']);
+  ShareRequest('errors', Errors);
+  ShareRequest('request', Current);
+end;
+
+procedure TResponse.Prepare;
+begin
   if FView = '' then Exit;
-  if Current <> nil then
-  begin
-    Errors := TErrorBag.Create;
-    { A browser without a cookie has no messages, and needs no session for it. }
-    if not Current.FStateless and (Current.HasSession or
-      (Current.Cookie(Env('SESSION_COOKIE', 'paravel_session')) <> '')) then
-      Errors.AddAll(Current.Session['errors']);
-    ShareRequest('errors', Errors);
-    ShareRequest('request', Current);
-  end;
+  ShareForViews;
   FContent := RenderView(FView, FData);
+  if Assigned(PageFilter) then
+    FContent := PageFilter(FContent);
   FView := '';
 end;
 

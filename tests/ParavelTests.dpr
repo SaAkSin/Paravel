@@ -2,51 +2,12 @@
 program ParavelTests;
 
 uses
-  {$ifdef UNIX}cthreads,{$endif} SysUtils, Classes, Paravel.Support, Paravel.Database,
-  Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing, Paravel.Application,
-  Paravel.Vite, Paravel.ViteSetup;
+  {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, Paravel.Support,
+  Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
+  Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
 var
-  Failures, Checks: Integer;
-  CurrentTest: string;
   WorkDir: string;
-
-procedure Check(Condition: Boolean; const What: string);
-begin
-  Inc(Checks);
-  if Condition then Exit;
-  Inc(Failures);
-  WriteLn('FAILED ', CurrentTest, ': ', What);
-end;
-
-procedure CheckEquals(const Expected, Actual, What: string); overload;
-begin
-  Check(Expected = Actual, Format('%s: expected "%s", got "%s"', [What, Expected, Actual]));
-end;
-
-procedure CheckEquals(Expected, Actual: Integer; const What: string); overload;
-begin
-  CheckEquals(IntToStr(Expected), IntToStr(Actual), What);
-end;
-
-procedure CheckHas(const Part, Text, What: string);
-begin
-  Check(Pos(Part, Text) > 0, Format('%s: "%s" is not in "%s"', [What, Part, Text]));
-end;
-
-procedure SaveText(const FileName, Text: string);
-var
-  Stream: TFileStream;
-begin
-  ForceDirectories(ExtractFilePath(FileName));
-  Stream := TFileStream.Create(FileName, fmCreate);
-  try
-    if Text <> '' then
-      Stream.WriteBuffer(Text[1], Length(Text));
-  finally
-    Stream.Free;
-  end;
-end;
 
 { Models }
 
@@ -376,8 +337,6 @@ var
   end;
 
 begin
-  RegisterMiddleware('guard', Guard);
-  RegisterRoutes(Routes);
   CheckEquals('post 5', Answer('GET', '/posts/5'), 'a parameter');
   CheckEquals(404, Status('GET', '/posts/x'), 'that has to be a number');
   CheckEquals(404, Status('GET', '/nowhere'), 'nowhere');
@@ -525,17 +484,6 @@ begin
   CheckHas('already', Text, 'only once');
 end;
 
-procedure Run(const Name: string; Test: TProcedure);
-begin
-  CurrentTest := Name;
-  try
-    Test;
-  except
-    on E: Exception do
-      Check(False, E.ClassName + ': ' + E.Message);
-  end;
-end;
-
 begin
   WorkDir := IncludeTrailingPathDelimiter(ExpandFileName(ParamStr(1)));
   ForceDirectories(WorkDir + 'site');
@@ -543,10 +491,14 @@ begin
   SetEnv('APP_ENV', 'testing');
   SetEnv('DB_DATABASE', WorkDir + 'site/test.sqlite');
   RegisterMigration('2026_01_01_000000_create_tables', TCreateTables);
+  { The first request makes the list of routes. }
+  RegisterMiddleware('guard', Guard);
+  RegisterRoutes(Routes);
   Run('database', TestDatabase);
   Run('changes', TestChanges);
   Run('views', TestViews);
   Run('requests', TestRequests);
+  Run('livewire', TestLivewire);
   Run('vite', TestVite);
   WriteLn(Checks, ' checks, ', Failures, ' failed');
   if Failures > 0 then

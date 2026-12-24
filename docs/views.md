@@ -85,6 +85,7 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 | 쌓기 | `@push`, `@pushOnce`, `@prepend`, `@stack`, `@once` |
 | CSS와 JavaScript | `@vite`, `@viteReactRefresh`([설명](assets.md)) |
 | 폼과 태그 | `@csrf`, `@method`, `@error`, `@checked`, `@selected`, `@disabled`, `@readonly`, `@required`, `@class`, `@style` |
+| Livewire | `@livewire`, `@script`, `@entangle`, `@this`, `@persist`, `@teleport`, `@livewireStyles`, `@livewireScripts`. [Livewire](livewire.md)를 보세요. |
 | 그 밖 | `@json`, `@js`, `@session`, `@lang`, `@dump`, `@verbatim` |
 
 ## 함수

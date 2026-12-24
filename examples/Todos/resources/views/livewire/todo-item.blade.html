@@ -1,0 +1,7 @@
+<li>
+  <label>
+    <input type="checkbox" wire:click="toggle" @checked($todo->done)>
+    <span @class(['done' => $todo->done])>{{ $todo->title }}</span>
+  </label>
+  <button wire:click="remove" wire:confirm="Remove it?" aria-label="Remove">×</button>
+</li>

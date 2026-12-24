@@ -67,6 +67,7 @@ Result := View('posts.index', ['posts', Posts]);
 | 내 프로젝트를 처음부터 만들기 | [새 프로젝트 만들기](docs/getting-started.md) |
 | 주소를 정하고 요청에 답하기 | [라우트와 컨트롤러](docs/routing.md), [입력 검사](docs/validation.md) |
 | 화면 만들기 | [뷰](docs/views.md) |
+| JavaScript 없이 움직이는 화면 만들기 | [Livewire](docs/livewire.md) |
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
 | 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
@@ -89,6 +90,7 @@ tests/run.sh
     * 추가: 라우트, 미들웨어, 세션, 입력 검사, 블레이드 템플릿
     * 추가: SQLite와 MySQL, 마이그레이션, 시더, 모델과 관계
     * 추가: 웹서버와 명령
+    * 추가: Livewire 컴포넌트와 예제 Todos
     * 추가: Vite, `ASSET_URL`, 정적 파일의 캐시 헤더
 
 아직 없는 것: 로그인, PostgreSQL, 큐, 메일, 웹소켓, HTTPS
@@ -97,7 +99,7 @@ tests/run.sh
 
 ARTGRAMMER – [@SaAkSin](https://github.com/SaAkSin)
 
-Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)).
+Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)). `src/Paravel.LivewireScript.pas`에는 [Livewire](https://github.com/livewire/livewire) 4.4.13의 스크립트가 들어 있고, 그 안의 라이브러리까지 모두 MIT 라이선스입니다. 저작권 표시는 파일의 첫머리에 있습니다. Paravel은 Livewire의 공식 프로젝트가 아닙니다.
 
 <https://github.com/SaAkSin/Paravel>
 

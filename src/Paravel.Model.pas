@@ -566,6 +566,8 @@ var
     another one. }
   CurrentPage: function: Integer = nil;
   PageUrl: function(Page: Integer): string = nil;
+  { More attributes for a link to a page, or nil }
+  PageAttributes: function(Page: Integer): string = nil;
 
 implementation
 
@@ -1729,10 +1731,15 @@ var
   I, From: Integer;
 
   procedure Add(Number: Integer; const Caption, Name: string; Enabled: Boolean);
+  var
+    More: string;
   begin
+    More := '';
+    if Enabled and Assigned(PageAttributes) then
+      More := PageAttributes(Number);
     if Enabled then
-      Result := Result + '<a href="' + EscapeHtml(Url(Number)) + '" class="' + Name + '">' +
-        Caption + '</a>'
+      Result := Result + '<a href="' + EscapeHtml(Url(Number)) + '" class="' + Name + '"' + More +
+        '>' + Caption + '</a>'
     else
       Result := Result + '<span class="' + Name + '">' + Caption + '</span>';
   end;

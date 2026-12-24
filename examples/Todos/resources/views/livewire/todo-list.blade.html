@@ -1,0 +1,21 @@
+<main>
+  <h1>Todos</h1>
+  <livewire:todo-count lazy />
+
+  <form wire:submit="add">
+    <input wire:model.blur="title" placeholder="What is next?" aria-label="New todo">
+    <button>Add</button>
+    @error('title')<p class="error">{{ $message }}</p>@enderror
+  </form>
+
+  <input type="search" wire:model.live.debounce.200ms="search" placeholder="Search" aria-label="Search">
+
+  <ul>
+    @forelse ($todos as $todo)
+      <livewire:todo-item :todo="$todo" wire:key="todo-{{ $todo->id }}" />
+    @empty
+      <li>Nothing here.</li>
+    @endforelse
+  </ul>
+  {{ $todos->links() }}
+</main>
