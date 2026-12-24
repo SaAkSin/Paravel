@@ -2,11 +2,30 @@
 
 [문서 목록](README.md)
 
-언어 모델에게 묻고, 답을 글이나 자료로 받습니다. `Paravel.Ai`를 씁니다. 모델은 Anthropic의 Claude이고 libcurl이 필요합니다. `.env`에 `ANTHROPIC_API_KEY`를 적습니다. 키는 [Claude Console](https://platform.claude.com)에서 만들고, 쓴 만큼 요금이 나옵니다.
+언어 모델에게 묻고, 답을 글이나 자료로 받습니다. `Paravel.Ai`를 쓰고 libcurl이 필요합니다. 기본은 OpenAI의 GPT이고 `.env`에 `OPENAI_API_KEY`를 적으면 됩니다. 요금은 쓴 만큼 고른 회사에 냅니다.
 
 ```pascal
 Text := Ai.Ask('이 글을 한 문장으로 줄여 줘: ' + Post.Body);
 ```
+
+## 회사와 모델 고르기
+
+`.env`의 `AI_PROVIDER`로 고릅니다. 코드는 바꾸지 않아도 됩니다.
+
+| `AI_PROVIDER` | 모델 | 기본 모델 | 키 |
+| --- | --- | --- | --- |
+| `openai` (기본) | GPT | `gpt-6.2-sol` | `OPENAI_API_KEY` |
+| `anthropic` | Claude | `claude-opus-5-6` | `ANTHROPIC_API_KEY` |
+| `gemini` | Gemini | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| `xai` | Grok | `grok-4.7` | `XAI_API_KEY` |
+
+```ini
+AI_PROVIDER=gemini
+AI_MODEL=gemini-4-argon
+GEMINI_API_KEY=...
+```
+
+에이전트마다 다르게 하려면 `Provider`와 `Model`을 바꿉니다. `AI_MODEL`은 `AI_PROVIDER`의 회사에만 쓰므로, 다른 회사를 고른 에이전트는 그 회사의 기본 모델을 씁니다. Arti Studio에서는 마인드맵의 **AI**에서 고릅니다.
 
 ## 에이전트
 
@@ -43,8 +62,9 @@ Score := Answer.Data['score'].AsInteger;
 
 | 바꿀 수 있는 것 | 적지 않으면 |
 | --- | --- |
-| `Model` | `AI_MODEL`, 없으면 `claude-opus-5-6` |
-| `Effort` | `AI_EFFORT`, 없으면 모델이 정합니다. `low`부터 `max`까지, 높을수록 오래 생각하고 비쌉니다 |
+| `Provider` | `AI_PROVIDER`, 없으면 `openai` |
+| `Model` | `AI_MODEL`, 없으면 그 회사의 기본 모델 |
+| `Effort` | `AI_EFFORT`, 없으면 모델이 정합니다. `low`, `medium`, `high`, `xhigh`, `max` 순서로 오래 생각하고 비쌉니다. Gemini는 `high`, Grok은 `xhigh`가 가장 높고 더 높은 값은 거기에 맞춥니다 |
 | `MaxTokens` | 64000. 넘어서 잘린 답은 `Answer.IsCut`입니다 |
 | `MaxSteps` | 20. 도구를 쓰며 다시 묻는 횟수 |
 | `Timeout` | 120초 동안 아무것도 오지 않으면 그만둡니다 |
@@ -116,11 +136,13 @@ Answer := TCoach.Create.ForUser(User).Prompt('안녕');
 Answer := TCoach.Create.ContinueWith(Answer.ConversationId, User).Prompt('아까 뭐라고 했지?');
 ```
 
+회사나 모델을 바꾸어도 저장한 대화는 이어집니다. 회사가 바뀌면 주고받은 글만 넘어가고, 도구의 결과와 첨부한 파일은 넘어가지 않습니다.
+
 다른 사람의 대화는 404입니다. `Ai.ConversationsOf(User)`, `Ai.MessagesOf(Id, User)`, `Ai.DeleteConversation(Id, User)`로 화면을 만듭니다.
 
 ## 뜻으로 찾기
 
-글을 숫자의 목록으로 바꾸어 뜻이 가까운 것을 찾습니다. Claude에는 이 기능이 없어서 OpenAI와 같은 규약의 다른 서비스를 씁니다.
+글을 숫자의 목록으로 바꾸어 뜻이 가까운 것을 찾습니다. 답하는 회사와 관계없이 OpenAI의 임베딩을 쓰고 키는 `OPENAI_API_KEY`입니다. 규약이 같은 다른 서비스는 `AI_EMBEDDINGS_URL`에 적습니다.
 
 ```pascal
 Vectors := Ai.Embed(['빨간 자전거', '파란 자동차']);
@@ -131,14 +153,15 @@ Near := Ai.Similarity(Vectors.At(0), Ai.Embed('탈것'));
 
 | 이름 | 적지 않으면 | 뜻 |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | 없음 | Claude의 키 |
-| `AI_MODEL`, `AI_EFFORT` | `claude-opus-5-6`, 없음 | 에이전트가 정하지 않았을 때의 모델과 생각의 깊이 |
-| `AI_FALLBACK` | `true` | 모델이 안전 기준으로 답을 거절하면 Anthropic이 고른 다른 모델이 이어서 답합니다. 그 모델의 요금이 나옵니다 |
-| `AI_URL` | `https://api.anthropic.com` | Messages API를 전달하는 다른 서버 |
-| `AI_EMBEDDINGS_KEY`, `AI_EMBEDDINGS_MODEL` | 없음, `text-embedding-3-small` | 임베딩의 키와 모델 |
-| `AI_EMBEDDINGS_URL` | `https://api.openai.com/v1` | 임베딩 서비스의 주소 |
+| `AI_PROVIDER` | `openai` | 묻는 회사 |
+| `AI_MODEL`, `AI_EFFORT` | 회사의 기본 모델, 없음 | 에이전트가 정하지 않았을 때의 모델과 생각의 깊이 |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY` | 없음 | 회사의 키 |
+| `OPENAI_URL`, `ANTHROPIC_URL`, `GEMINI_URL`, `XAI_URL` | 회사의 주소 | 요청을 전달하는 다른 서버. `https://api.openai.com/v1`처럼 버전까지 적습니다 |
+| `AI_FALLBACK` | `true` | Claude가 안전 기준으로 답을 거절하면 Anthropic이 고른 다른 모델이 이어서 답합니다. 그 모델의 요금이 나옵니다 |
+| `AI_EMBEDDINGS_KEY`, `AI_EMBEDDINGS_MODEL` | `OPENAI_API_KEY`, `text-embedding-3-small` | 임베딩의 키와 모델 |
+| `AI_EMBEDDINGS_URL` | `https://api.openai.com/v1` | 임베딩 서비스의 주소. 바꾸면 키도 `AI_EMBEDDINGS_KEY`에 따로 적습니다 |
 
-`claude-opus-5-6`은 Anthropic이 자료를 30일 동안 보관하는 조직에서만 쓸 수 있습니다. 보관하지 않기로 계약했다면 `AI_MODEL`에 다른 모델을 적으세요.
+OpenAI, Gemini, Grok에는 대화를 보관하지 말라고 요청합니다(`store: false`). `claude-opus-5-6`은 Anthropic이 자료를 30일 동안 보관하는 조직에서만 쓸 수 있습니다. 보관하지 않기로 계약했다면 `AI_MODEL`에 다른 모델을 적으세요.
 
 ## 오류
 
@@ -148,4 +171,4 @@ Near := Ai.Similarity(Vectors.At(0), Ai.Embed('탈것'));
 
 ## 아직 없는 것
 
-다른 회사의 언어 모델, 이미지와 음성, 웹 검색 같은 서비스 쪽 도구, 도구를 쓰기 전에 사람에게 묻기는 아직 없습니다. 요청에 직접 더할 것은 `Prepare`에 씁니다.
+이미지와 음성 만들기, 웹 검색 같은 서비스 쪽 도구, 도구를 쓰기 전에 사람에게 묻기는 아직 없습니다. 요청에 직접 더할 것은 고른 회사의 형식으로 `Prepare`에 씁니다.

@@ -19,7 +19,7 @@
 | [메일](mail.md) | 메일 클래스, 보내는 곳 |
 | [알림](notifications.md) | 메일, 화면, Slack에 함께 알리기 |
 | [스트리밍과 실시간 방송](realtime.md) | 만드는 대로 보내기, SSE, 웹소켓과 Laravel Echo |
-| [AI](ai.md) | 에이전트, 도구, 대화, 임베딩 |
+| [AI](ai.md) | GPT, Claude, Gemini, Grok의 에이전트, 도구, 대화, 임베딩 |
 | [다른 서버에 요청하기](http-client.md) | HTTP 클라이언트 |
 | [파일 저장소](storage.md) | 디스크, S3, 잠시 쓰는 주소 |
 | [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |

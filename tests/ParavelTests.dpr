@@ -544,6 +544,7 @@ begin
   Run('livewire streams', TestLivewireStream);
   Run('broadcast', TestBroadcast);
   Run('agents', TestAgents);
+  Run('providers of agents', TestProviders);
   Run('conversations', TestConversations);
   Run('agent streams', TestAgentStreams);
   Run('embeddings', TestEmbeddings);

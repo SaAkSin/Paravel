@@ -30,10 +30,17 @@
       Result := Ai.Fields(['number', Ai.Str('The number of the order, such as A-17')]);
     end;
 
-  The models are those of Claude, over the Messages API of Anthropic. .env needs
-  ANTHROPIC_API_KEY, and AI_MODEL can name another model.
+  AI_PROVIDER in .env says who is asked, and each has a key of its own:
 
-  Vectors for a search by meaning come from another service, because Claude has none:
+    openai       GPT, with OPENAI_API_KEY. This is the one without AI_PROVIDER.
+    anthropic    Claude, with ANTHROPIC_API_KEY
+    gemini       Gemini, with GEMINI_API_KEY
+    xai          Grok, with XAI_API_KEY
+
+  AI_MODEL can name another model than the usual one of the provider. An agent can also choose for
+  itself, with Provider and Model.
+
+  Vectors for a search by meaning come from OpenAI, whoever answers the questions:
 
     Vectors := Ai.Embed(['A red bicycle', 'A blue car']);
     Ai.Similarity(Vectors.At(0), Vectors.At(1))    // 1 is the same meaning
@@ -49,7 +56,7 @@ uses
   SysUtils, Paravel.Support, Paravel.Model, Paravel.Http, Paravel.HttpClient;
 
 const
-  DefaultModel = 'claude-opus-5-6';
+  DefaultProvider = 'openai';
 
 type
   { The service says no, cannot be reached, or gives an answer that is of no use }
@@ -110,12 +117,12 @@ type
     property Text: string read FText;
     { For an agent with an Output }
     property Data: TData read FData;
-    { end_turn, max_tokens and others, as the service calls them, or stopped }
+    { end_turn, max_tokens or stopped, whoever has answered. Claude has some more. }
     property StopReason: string read FStopReason;
     { The one that wrote it }
     property Model: string read FModel;
     { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, of all
-      steps together }
+      steps together. What came from the cache or went into it is not in input_tokens. }
     property Usage: TData read FUsage;
     { Maps with name, input, result and failed }
     property ToolCalls: TData read FToolCalls;
@@ -128,7 +135,11 @@ type
   { One object is one conversation: a second Prompt knows what was said before. }
   TAgent = class(TDataObject)
   private
-    FMessages, FAttached: TData;
+    { As FProvider writes them, so that they go back exactly as they came }
+    FMessages: TData;
+    FProvider: string;
+    { Files for the next prompt: maps with type and data }
+    FAttached: TData;
     { Of everything that the thoughts in FMessages belong to }
     FPrint: string;
     FOwnerType, FOwnerKey, FId: string;
@@ -136,11 +147,7 @@ type
     FSaved: Boolean;
     FPrompt: string;
     FOutput: TOutput;
-    function NewPrint(const Tools: TAiTools): string;
-    function RequestBody(const Messages: TData; const Tools: TAiTools): TData;
-    function Ask(const Messages: TData; const Tools: TAiTools; Receiver: TAiReceiver;
-      var Written: Boolean): TData;
-    function UseTools(const Content: TData; const Tools: TAiTools; Answer: TAiAnswer): TData;
+    function UseTools(const Calls: TData; const Tools: TAiTools; Answer: TAiAnswer): TData;
     function Run(const Text: string; Receiver: TAiReceiver): TAiAnswer;
     procedure Save(const Text: string; Before: Integer);
     procedure RespondTo(Output: TOutput);
@@ -151,10 +158,14 @@ type
     function Tools: TAiTools; virtual;
     { From Ai.Fields: the answer is data of this form. Without it, text }
     function Output: TData; virtual;
-    { AI_MODEL in .env, or DefaultModel }
+    { Who is asked: openai, anthropic, gemini or xai. Without it, AI_PROVIDER in .env, or
+      DefaultProvider }
+    function Provider: string; virtual;
+    { Without it, AI_MODEL in .env, or the usual one of the provider. AI_MODEL is only for the
+      provider in .env, because no other one knows it. }
     function Model: string; virtual;
     { How hard it thinks: low, medium, high, xhigh or max. '' leaves it to the model. Without this,
-      AI_EFFORT in .env }
+      AI_EFFORT in .env. Who does not know such a high one takes the highest that it has. }
     function Effort: string; virtual;
     { The most that one step may write, thoughts included. 64000 without it }
     function MaxTokens: Integer; virtual;
@@ -162,7 +173,8 @@ type
     function MaxSteps: Integer; virtual;
     { After so many seconds without any sign of life it gives up. 120 without it }
     function Timeout: Double; virtual;
-    { The last look at the request. Here you can set what this unit does not know. }
+    { The last look at the request, in the form of the provider. Here you can set what this unit
+      does not know. }
     procedure Prepare(const Body: TData); virtual;
   public
     constructor Create; override;
@@ -204,8 +216,9 @@ type
     { This, or NULL when there is nothing to say. Without it the model invents something. }
     class function Maybe(const Item: TData): TData; static;
 
-    { A list with a list of numbers for each text. The service is one that speaks the language of
-      OpenAI, see AI_EMBEDDINGS_URL, AI_EMBEDDINGS_KEY and AI_EMBEDDINGS_MODEL. }
+    { A list with a list of numbers for each text. It comes from OpenAI with OPENAI_API_KEY, or
+      from another service that speaks its language, see AI_EMBEDDINGS_URL, AI_EMBEDDINGS_KEY and
+      AI_EMBEDDINGS_MODEL. }
     class function Embed(const Texts: array of string; Dimensions: Integer = 0): TData; overload;
       static;
     class function Embed(const Text: string): TData; overload; static;
@@ -228,7 +241,7 @@ type
     class procedure Fake(Agent: TAgentClass; const Answers: array of TData); overload; static;
     { It raises EAi. }
     class procedure FakeFailure(Agent: TAgentClass); static;
-    { Maps with agent, prompt, instructions and model }
+    { Maps with agent, prompt, instructions, provider and model }
     class function Prompted: TData; static;
     class procedure StopFaking; static;
   end;
@@ -239,32 +252,160 @@ uses
   Classes, Math, Paravel.Crypto, Paravel.Database, Paravel.Logging;
 
 const
-  ServiceUrl = 'https://api.anthropic.com';
-  ServiceVersion = '2026-10-21';
-  FallbackHeader = 'server-side-fallback-2026-07-01';
-  { It is not from the service, but from a receiver that returned False. }
+  { It is not from a service, but from a receiver that returned False. }
   Stopped = 'stopped';
 
 type
-  { Puts the parts of a stream together, so that Message is what a request without a stream would
-    have got }
-  TStreamReader = class
+  { What one request has brought, the same for all providers }
+  TStep = record
+    { end_turn, max_tokens, tool_use, refusal, schema_enforcement_failed, pause_turn or stopped }
+    Reason: string;
+    { Why it was refused }
+    Explanation: string;
+    Model: string;
+    { All of it, and what came after the last interruption }
+    Text, LastText: string;
+    Usage: TData;
+    { Maps with id, name and input }
+    Calls: TData;
+    { What goes into the conversation, in the form of the provider }
+    Messages: TData;
+  end;
+
+  { One request to a provider: how it is written, and how its stream is read. The class functions
+    say how a conversation with this provider looks. }
+  TService = class
   private
     FBuffer: string;
-    FMessage, FContent: TData;
-    { The JSON of each block, which comes in pieces }
-    FInputs: TStringArray;
     FReceiver: TAiReceiver;
-    { There was text before this step }
+    { There was text before this one }
     FGap: Boolean;
     FPage: TOutput;
     FWritten, FEnded, FStopped: Boolean;
-    procedure Event(const Data: TData);
+    function Take(const Part: string): Boolean;
+    function Write(const Text: string): Boolean;
+  protected
+    function Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData; virtual;
+      abstract;
+    { Where it goes, after the address and the key are set }
+    function Path(Agent: TAgent): string; virtual; abstract;
+    procedure Sign(const Request: IHttpRequest; const Key: string; const Body: TData); virtual;
+    { One event of the stream }
+    procedure Event(const Data: TData); virtual; abstract;
+    procedure Finish(var Step: TStep); virtual; abstract;
+  public
+    class function Provider: string; virtual; abstract;
+    class function UsualModel: string; virtual; abstract;
+    { Of the service itself. The one that is used can be another, see Address. }
+    class function OwnUrl: string; virtual; abstract;
+    { The names in .env begin with it: OPENAI_API_KEY and OPENAI_URL }
+    class function Prefix: string; virtual; abstract;
+    class function Address: string;
+    { The service itself, and not a gateway that may know less }
+    class function IsOwn: Boolean;
+    { A message with only a text }
+    class function Say(const Role, Text: string): TData; virtual; abstract;
+    class function Question(const Text: string; const Files: TData): TData; virtual; abstract;
+    { The messages for what UseTools returns }
+    class function Results(const Items: TData): TData; virtual; abstract;
+    { The text of a message and who said it. '' for thoughts, calls and results }
+    class function Said(const Message: TData; out Role: string): string; virtual; abstract;
+    { When this changes, the service does not take the thoughts in a conversation any more. }
+    class function Print(Agent: TAgent; const Tools: TAiTools): string; virtual;
+    { The conversation for such a case. Without anything better, only what was said }
+    class function WithoutThoughts(const Messages: TData): TData; virtual;
+    { Sends the request and waits for the end }
+    function Ask(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TStep;
+  end;
+  TServiceClass = class of TService;
+
+  { The Responses API. Its messages, thoughts, calls and results are items of one list. }
+  TOpenAi = class(TService)
+  private
+    FResponse, FItems: TData;
+  protected
+    { Who gives the instructions }
+    class function Boss: string; virtual;
+    class function EffortOf(const Effort: string): string; virtual;
+    { Whether tools and forms can do without strict }
+    class function HasStrict: Boolean; virtual;
+    function Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData; override;
+    function Path(Agent: TAgent): string; override;
+    procedure Event(const Data: TData); override;
+    procedure Finish(var Step: TStep); override;
+  public
+    class function Provider: string; override;
+    class function UsualModel: string; override;
+    class function OwnUrl: string; override;
+    class function Prefix: string; override;
+    class function Say(const Role, Text: string): TData; override;
+    class function Question(const Text: string; const Files: TData): TData; override;
+    class function Results(const Items: TData): TData; override;
+    class function Said(const Message: TData; out Role: string): string; override;
+  end;
+
+  { Grok speaks the language of OpenAI. }
+  TXai = class(TOpenAi)
+  protected
+    class function Boss: string; override;
+    class function EffortOf(const Effort: string): string; override;
+    class function HasStrict: Boolean; override;
+  public
+    class function Provider: string; override;
+    class function UsualModel: string; override;
+    class function OwnUrl: string; override;
+    class function Prefix: string; override;
+    class function Print(Agent: TAgent; const Tools: TAiTools): string; override;
+  end;
+
+  { The Messages API of Claude }
+  TAnthropic = class(TService)
+  private
+    FMessage, FContent: TData;
+    { The JSON of each block, which comes in pieces }
+    FInputs: TStringArray;
     procedure Change(Index: Integer; const Delta: TData);
     procedure EndBlock(Index: Integer);
-    function Write(const Text: string): Boolean;
+  protected
+    function Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData; override;
+    function Path(Agent: TAgent): string; override;
+    procedure Sign(const Request: IHttpRequest; const Key: string; const Body: TData); override;
+    procedure Event(const Data: TData); override;
+    procedure Finish(var Step: TStep); override;
   public
-    function Take(const Part: string): Boolean;
+    class function Provider: string; override;
+    class function UsualModel: string; override;
+    class function OwnUrl: string; override;
+    class function Prefix: string; override;
+    class function Say(const Role, Text: string): TData; override;
+    class function Question(const Text: string; const Files: TData): TData; override;
+    class function Results(const Items: TData): TData; override;
+    class function Said(const Message: TData; out Role: string): string; override;
+    class function Print(Agent: TAgent; const Tools: TAiTools): string; override;
+    class function WithoutThoughts(const Messages: TData): TData; override;
+  end;
+
+  { generateContent }
+  TGemini = class(TService)
+  private
+    FParts, FUsage: TData;
+    FReason, FExplanation, FModel: string;
+  protected
+    function Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData; override;
+    function Path(Agent: TAgent): string; override;
+    procedure Sign(const Request: IHttpRequest; const Key: string; const Body: TData); override;
+    procedure Event(const Data: TData); override;
+    procedure Finish(var Step: TStep); override;
+  public
+    class function Provider: string; override;
+    class function UsualModel: string; override;
+    class function OwnUrl: string; override;
+    class function Prefix: string; override;
+    class function Say(const Role, Text: string): TData; override;
+    class function Question(const Text: string; const Files: TData): TData; override;
+    class function Results(const Items: TData): TData; override;
+    class function Said(const Message: TData; out Role: string): string; override;
+    class function Print(Agent: TAgent; const Tools: TAiTools): string; override;
   end;
 
   TQuestion = class(TAgent)
@@ -303,19 +444,6 @@ begin
   Result := Env(Name);
   if Result = '' then
     Result := Default;
-end;
-
-{ The API of the service itself, and not a gateway that may know less }
-function IsOwnService: Boolean;
-begin
-  Result := Setting('AI_URL', ServiceUrl) = ServiceUrl;
-end;
-
-{ These hand a prompt that they refuse to another model, when the request asks for it. }
-function HasFallback(const Model: string): Boolean;
-begin
-  Result := StartsWith('claude-opus-5', Model) or StartsWith('claude-fable-5', Model) or
-    StartsWith('claude-sonnet-5-', Model);
 end;
 
 { Schemas }
@@ -413,13 +541,456 @@ begin
     Result := TData.Null;
 end;
 
-{ Messages }
+{ TService }
 
-function IsThought(const Block: TData): Boolean;
+function ServiceOf(const Provider: string): TServiceClass;
+const
+  All: array[0..3] of TServiceClass = (TOpenAi, TAnthropic, TGemini, TXai);
+var
+  I: Integer;
 begin
-  Result := (Block['type'].AsString = 'thinking') or
-    (Block['type'].AsString = 'redacted_thinking');
+  for I := 0 to High(All) do
+    if All[I].Provider = Provider then
+      Exit(All[I]);
+  raise EParavel.CreateFmt('There is no AI provider "%s", only openai, anthropic, gemini and xai.',
+    [Provider]);
 end;
+
+{ A conversation that goes on with another provider. It cannot read the thoughts and the calls of
+  the first one, so only what was said goes with it. }
+function Carry(const Messages: TData; const Old, New: string): TData;
+var
+  I: Integer;
+  Role, Text, LastRole, LastText: string;
+begin
+  Result := TData.List;
+  LastRole := '';
+  LastText := '';
+  for I := 0 to Messages.Count - 1 do
+  begin
+    Text := ServiceOf(Old).Said(Messages.At(I), Role);
+    if Text = '' then Continue;
+    { Without the calls between them, there can be two answers in a row. }
+    if Role = LastRole then
+      LastText := LastText + #10#10 + Text
+    else
+    begin
+      if LastText <> '' then
+        Result.Add(ServiceOf(New).Say(LastRole, LastText));
+      LastRole := Role;
+      LastText := Text;
+    end;
+  end;
+  if LastText <> '' then
+    Result.Add(ServiceOf(New).Say(LastRole, LastText));
+end;
+
+{ What a model wants to give to a tool. UseTools gives half of a JSON back to it as a mistake. }
+function InputOf(const Json: string): TData;
+begin
+  try
+    Result := ParseJson(Json);
+  except
+    on E: EParavel do Result := TData.Null;
+  end;
+  if Result.Kind <> dkMap then
+    Result := Pairs(['INVALID_JSON', Json]);
+end;
+
+class function TService.Address: string;
+begin
+  Result := Setting(Prefix + '_URL', OwnUrl);
+end;
+
+class function TService.IsOwn: Boolean;
+begin
+  Result := Address = OwnUrl;
+end;
+
+class function TService.Print(Agent: TAgent; const Tools: TAiTools): string;
+begin
+  Result := '';
+end;
+
+class function TService.WithoutThoughts(const Messages: TData): TData;
+begin
+  Result := Carry(Messages, Provider, Provider);
+end;
+
+procedure TService.Sign(const Request: IHttpRequest; const Key: string; const Body: TData);
+begin
+  Request.WithToken(Key);
+end;
+
+function TService.Write(const Text: string): Boolean;
+begin
+  Result := True;
+  if (Text = '') or not Assigned(FReceiver) then Exit;
+  if FGap then
+    Result := FReceiver(#10#10);
+  FGap := False;
+  FWritten := True;
+  Result := Result and FReceiver(Text);
+  FStopped := not Result;
+end;
+
+function TService.Take(const Part: string): Boolean;
+var
+  At, From: Integer;
+  Line: string;
+begin
+  FBuffer := FBuffer + Part;
+  From := 1;
+  At := Pos(#10, FBuffer);
+  while (At > 0) and not FStopped do
+  begin
+    Line := TrimRight(Copy(FBuffer, From, At - From));
+    From := At + 1;
+    { The name of the event is in its data as well. }
+    if StartsWith('data:', Line) and (Trim(Copy(Line, 6, MaxInt)) <> '[DONE]') then
+      Event(ParseJson(Copy(Line, 6, MaxInt)));
+    At := Pos(#10, FBuffer, From);
+  end;
+  Delete(FBuffer, 1, From - 1);
+  { The model may think for minutes. This tells the browser that the connection is alive, and it
+    tells us whether the browser is. }
+  if not FStopped and (FPage <> nil) and not FPage.Wait(0) then
+    FStopped := True;
+  Result := not FStopped;
+end;
+
+function TService.Ask(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TStep;
+var
+  Request: IHttpRequest;
+  Reply: IHttpResponse;
+  Data, Trouble: TData;
+  Key, Kind, Text: string;
+begin
+  Key := Env(Prefix + '_API_KEY');
+  if Key = '' then
+    raise EAi.Create('authentication_error', Prefix + '_API_KEY is missing in .env.');
+  Data := Body(Agent, Messages, Tools);
+  Agent.Prepare(Data);
+  Request := Http.BaseUrl(Address);
+  Sign(Request, Key, Data);
+  try
+    Reply := Request.Timeout(Agent.Timeout).Retry(3, 1000).Receive(Take).Post(Path(Agent), Data);
+  except
+    on E: EHttpConnection do
+      raise EAi.Create('connection', E.Message);
+  end;
+  Result := Default(TStep);
+  Result.Usage := TData.Map;
+  Result.Calls := TData.List;
+  Result.Messages := TData.List;
+  Result.Reason := Stopped;
+  if FStopped then Exit;
+  if not Reply.Successful then
+  begin
+    { A map with a message, or at Grok sometimes only the message }
+    Trouble := Reply.Json('error');
+    if Trouble.Kind = dkMap then
+    begin
+      Text := Trouble['message'].AsString;
+      Kind := Trouble['type'].AsString;
+      if Kind = '' then
+        Kind := Trouble['status'].AsString;
+      if Kind = '' then
+        Kind := Trouble['code'].AsString;
+    end
+    else
+    begin
+      Text := Trouble.AsString;
+      Kind := Reply.Json('code').AsString;
+    end;
+    raise EAi.Create(Kind, Format('The model cannot be asked (%d): %s', [Reply.Status, Text]),
+      Reply.Status);
+  end;
+  if not FEnded then
+    raise EAi.Create('stream', 'The answer of the model ended in the middle.');
+  Finish(Result);
+end;
+
+{ TOpenAi }
+
+class function TOpenAi.Provider: string;
+begin
+  Result := 'openai';
+end;
+
+class function TOpenAi.UsualModel: string;
+begin
+  Result := 'gpt-6.2-sol';
+end;
+
+class function TOpenAi.OwnUrl: string;
+begin
+  Result := 'https://api.openai.com/v1';
+end;
+
+class function TOpenAi.Prefix: string;
+begin
+  Result := 'OPENAI';
+end;
+
+class function TOpenAi.Boss: string;
+begin
+  Result := 'developer';
+end;
+
+class function TOpenAi.EffortOf(const Effort: string): string;
+begin
+  Result := Effort;
+end;
+
+class function TOpenAi.HasStrict: Boolean;
+begin
+  Result := True;
+end;
+
+class function TOpenAi.Say(const Role, Text: string): TData;
+begin
+  Result := Pairs(['role', Role, 'content', Text]);
+end;
+
+class function TOpenAi.Question(const Text: string; const Files: TData): TData;
+var
+  I: Integer;
+  Kind, Url: string;
+  Content: TData;
+begin
+  if Files.Count = 0 then
+    Exit(Say('user', Text));
+  Content := TData.List;
+  for I := 0 to Files.Count - 1 do
+  begin
+    Kind := Files.At(I)['type'].AsString;
+    if StartsWith('text/', Kind) then
+    begin
+      Content.Add(Pairs(['type', 'input_text', 'text', Files.At(I)['data']]));
+      Continue;
+    end;
+    Url := 'data:' + Kind + ';base64,' + ToBase64(Files.At(I)['data'].AsString);
+    if StartsWith('image/', Kind) then
+      Content.Add(Pairs(['type', 'input_image', 'image_url', Url, 'detail', 'auto']))
+    else
+      Content.Add(Pairs(['type', 'input_file', 'filename', 'document.pdf', 'file_data', Url]));
+  end;
+  Content.Add(Pairs(['type', 'input_text', 'text', Text]));
+  Result := Pairs(['role', 'user', 'content', Content]);
+end;
+
+class function TOpenAi.Results(const Items: TData): TData;
+var
+  I: Integer;
+begin
+  Result := TData.List;
+  { There is no mark for a mistake, but the text says it. }
+  for I := 0 to Items.Count - 1 do
+    Result.Add(Pairs(['type', 'function_call_output', 'call_id', Items.At(I)['id'], 'output',
+      Items.At(I)['text']]));
+end;
+
+class function TOpenAi.Said(const Message: TData; out Role: string): string;
+var
+  I: Integer;
+  Content, Part: TData;
+begin
+  Result := '';
+  Role := Message['role'].AsString;
+  Content := Message['content'];
+  if Role = '' then Exit;
+  if Content.Kind <> dkList then
+    Exit(Content.AsString);
+  for I := 0 to Content.Count - 1 do
+  begin
+    Part := Content.At(I);
+    if Part['type'].AsString = 'output_text' then
+      Result := Result + Part['text'].AsString
+    { Text files come before the question. }
+    else if Part['type'].AsString = 'input_text' then
+      Result := Part['text'].AsString;
+  end;
+end;
+
+function TOpenAi.Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData;
+var
+  Input, List, Item: TData;
+  I: Integer;
+begin
+  Input := TData.List;
+  if Agent.Instructions <> '' then
+    Input.Add(Say(Boss, Agent.Instructions));
+  for I := 0 to Messages.Count - 1 do
+    Input.Add(Messages.At(I));
+  { Without store, the service would keep everything for a month. }
+  Result := Pairs(['model', Agent.Model, 'max_output_tokens', Agent.MaxTokens, 'stream', True,
+    'store', False, 'input', Input]);
+  if Tools <> nil then
+  begin
+    List := TData.List;
+    for I := 0 to High(Tools) do
+    begin
+      Item := Pairs(['type', 'function', 'name', Tools[I].Name, 'description',
+        Tools[I].Description, 'parameters', Tools[I].Parameters]);
+      if HasStrict then
+        Item['strict'] := Tools[I].Strict;
+      List.Add(Item);
+    end;
+    Result['tools'] := List;
+  end;
+  if Agent.Effort <> '' then
+    Result['reasoning'] := Pairs(['effort', EffortOf(Agent.Effort)]);
+  if not Agent.Output.IsNull then
+  begin
+    Item := Pairs(['type', 'json_schema', 'name', 'answer', 'schema', Agent.Output]);
+    if HasStrict then
+      Item['strict'] := True;
+    Result['text'] := Pairs(['format', Item]);
+  end;
+end;
+
+function TOpenAi.Path(Agent: TAgent): string;
+begin
+  Result := '/responses';
+end;
+
+procedure TOpenAi.Event(const Data: TData);
+var
+  Kind: string;
+  Trouble: TData;
+begin
+  if FItems.Kind <> dkList then
+    FItems := TData.List;
+  Kind := Data['type'].AsString;
+  if Kind = 'response.output_text.delta' then
+    Write(Data['delta'].AsString)
+  else if Kind = 'response.output_item.added' then
+    { GPT may say what it is going to do, and then write its answer as another message. }
+    FGap := FGap or FWritten
+  else if Kind = 'response.output_item.done' then
+    FItems.Add(Data['item'])
+  else if (Kind = 'response.completed') or (Kind = 'response.incomplete') then
+  begin
+    FResponse := Data['response'];
+    FEnded := True;
+  end
+  else if (Kind = 'response.failed') or (Kind = 'error') then
+  begin
+    Trouble := Data;
+    if Kind = 'response.failed' then
+      Trouble := Data.Get('response.error')
+    else if Data['error'].Kind = dkMap then
+      Trouble := Data['error'];
+    raise EAi.Create(Trouble['code'].AsString, 'The model broke off: ' +
+      Trouble['message'].AsString);
+  end;
+end;
+
+procedure TOpenAi.Finish(var Step: TStep);
+var
+  I, J: Integer;
+  Item, Usage: TData;
+  Why, Role, Text: string;
+begin
+  Step.Reason := 'end_turn';
+  Step.Model := FResponse['model'].AsString;
+  for I := 0 to FItems.Count - 1 do
+  begin
+    Item := FItems.At(I);
+    if Item['type'].AsString = 'function_call' then
+      Step.Calls.Add(Pairs(['id', Item['call_id'], 'name', Item['name'], 'input',
+        InputOf(Item['arguments'].AsString)]))
+    else if Item['type'].AsString = 'message' then
+    begin
+      Text := Said(Item, Role);
+      if Text <> '' then
+      begin
+        if Step.Text <> '' then
+          Step.Text := Step.Text + #10#10;
+        Step.Text := Step.Text + Text;
+        Step.LastText := Text;
+      end;
+      for J := 0 to Item['content'].Count - 1 do
+        if Item['content'].At(J)['type'].AsString = 'refusal' then
+        begin
+          Step.Reason := 'refusal';
+          Step.Explanation := Item['content'].At(J)['refusal'].AsString;
+        end;
+    end;
+  end;
+  Usage := FResponse['usage'];
+  Step.Usage['output_tokens'] := Usage['output_tokens'].AsInteger;
+  Step.Usage['cache_read_input_tokens'] := Usage.Get('input_tokens_details.cached_tokens')
+    .AsInteger;
+  Step.Usage['cache_creation_input_tokens'] :=
+    Usage.Get('input_tokens_details.cache_write_tokens').AsInteger;
+  Step.Usage['input_tokens'] := Max(0, Usage['input_tokens'].AsInteger -
+    Step.Usage['cache_read_input_tokens'].AsInteger -
+    Step.Usage['cache_creation_input_tokens'].AsInteger);
+  Why := FResponse.Get('incomplete_details.reason').AsString;
+  if Why = 'content_filter' then
+    Step.Reason := 'refusal'
+  else if (Why <> '') or (FResponse['status'].AsString = 'incomplete') then
+  begin
+    { A call or a thought may be cut in the middle, so only the text is kept. }
+    Step.Reason := 'max_tokens';
+    Step.Calls := TData.List;
+    if Step.Text <> '' then
+      Step.Messages.Add(Say('assistant', Step.Text));
+    Exit;
+  end
+  else if (Step.Calls.Count > 0) and (Step.Reason <> 'refusal') then
+    Step.Reason := 'tool_use';
+  Step.Messages := FItems;
+end;
+
+{ TXai }
+
+class function TXai.Provider: string;
+begin
+  Result := 'xai';
+end;
+
+class function TXai.UsualModel: string;
+begin
+  Result := 'grok-4.7';
+end;
+
+class function TXai.OwnUrl: string;
+begin
+  Result := 'https://api.x.ai/v1';
+end;
+
+class function TXai.Prefix: string;
+begin
+  Result := 'XAI';
+end;
+
+class function TXai.Boss: string;
+begin
+  Result := 'system';
+end;
+
+class function TXai.EffortOf(const Effort: string): string;
+begin
+  Result := Effort;
+  if Effort = 'max' then
+    Result := 'xhigh';
+end;
+
+{ It is always strict. }
+class function TXai.HasStrict: Boolean;
+begin
+  Result := False;
+end;
+
+class function TXai.Print(Agent: TAgent; const Tools: TAiTools): string;
+begin
+  Result := Agent.Model;
+end;
+
+{ TAnthropic }
 
 { All text of a message }
 function TextOf(const Content: TData): string;
@@ -434,28 +1005,10 @@ begin
       Result := Result + Content.At(I)['text'].AsString;
 end;
 
-{ Thoughts are signed together with everything before them. When that changes, the service refuses
-  them, but it takes a conversation without any. }
-function WithoutThoughts(const Messages: TData): TData;
-var
-  I, J: Integer;
-  Message, Content: TData;
+function IsThought(const Block: TData): Boolean;
 begin
-  Result := TData.List;
-  for I := 0 to Messages.Count - 1 do
-  begin
-    Message := Messages.At(I).Copy;
-    if Message['content'].Kind = dkList then
-    begin
-      Content := TData.List;
-      for J := 0 to Message['content'].Count - 1 do
-        if not IsThought(Message['content'].At(J)) then
-          Content.Add(Message['content'].At(J));
-      if Content.Count = 0 then Continue;
-      Message['content'] := Content;
-    end;
-    Result.Add(Message);
-  end;
+  Result := (Block['type'].AsString = 'thinking') or
+    (Block['type'].AsString = 'redacted_thinking');
 end;
 
 { What of an answer goes into the conversation. When a model gave up in the middle and another one
@@ -483,21 +1036,179 @@ begin
   end;
 end;
 
-{ TStreamReader }
-
-function TStreamReader.Write(const Text: string): Boolean;
+{ These hand a prompt that they refuse to another model, when the request asks for it. }
+function HasFallback(const Model: string): Boolean;
 begin
-  Result := True;
-  if (Text = '') or not Assigned(FReceiver) then Exit;
-  if FGap then
-    Result := FReceiver(#10#10);
-  FGap := False;
-  FWritten := True;
-  Result := Result and FReceiver(Text);
-  FStopped := not Result;
+  Result := StartsWith('claude-opus-5', Model) or StartsWith('claude-fable-5', Model) or
+    StartsWith('claude-sonnet-5-', Model);
 end;
 
-procedure TStreamReader.Change(Index: Integer; const Delta: TData);
+function ClaudeTools(const Tools: TAiTools; Eager: Boolean): TData;
+var
+  I: Integer;
+  Item: TData;
+begin
+  Result := TData.List;
+  for I := 0 to High(Tools) do
+  begin
+    Item := Pairs(['name', Tools[I].Name, 'description', Tools[I].Description, 'input_schema',
+      Tools[I].Parameters]);
+    if Tools[I].Strict then
+      Item['strict'] := True;
+    { Long values come while they are written, so the connection is not silent. UseTools looks
+      whether they fit. A gateway may not know it. }
+    if Eager then
+      Item['eager_input_streaming'] := True;
+    Result.Add(Item);
+  end;
+end;
+
+class function TAnthropic.Provider: string;
+begin
+  Result := 'anthropic';
+end;
+
+class function TAnthropic.UsualModel: string;
+begin
+  Result := 'claude-opus-5-6';
+end;
+
+class function TAnthropic.OwnUrl: string;
+begin
+  Result := 'https://api.anthropic.com/v1';
+end;
+
+class function TAnthropic.Prefix: string;
+begin
+  Result := 'ANTHROPIC';
+end;
+
+class function TAnthropic.Say(const Role, Text: string): TData;
+begin
+  Result := Pairs(['role', Role, 'content', Text]);
+end;
+
+class function TAnthropic.Question(const Text: string; const Files: TData): TData;
+var
+  I: Integer;
+  Media, Kind: string;
+  Content, Source: TData;
+begin
+  if Files.Count = 0 then
+    Exit(Say('user', Text));
+  Content := TData.List;
+  for I := 0 to Files.Count - 1 do
+  begin
+    Media := Files.At(I)['type'].AsString;
+    if StartsWith('text/', Media) then
+      Source := Pairs(['type', 'text', 'media_type', 'text/plain', 'data', Files.At(I)['data']])
+    else
+      Source := Pairs(['type', 'base64', 'media_type', Media, 'data',
+        ToBase64(Files.At(I)['data'].AsString)]);
+    Kind := 'document';
+    if StartsWith('image/', Media) then
+      Kind := 'image';
+    Content.Add(Pairs(['type', Kind, 'source', Source]));
+  end;
+  Content.Add(Pairs(['type', 'text', 'text', Text]));
+  Result := Pairs(['role', 'user', 'content', Content]);
+end;
+
+class function TAnthropic.Results(const Items: TData): TData;
+var
+  I: Integer;
+  Content, Item: TData;
+begin
+  Content := TData.List;
+  for I := 0 to Items.Count - 1 do
+  begin
+    Item := Pairs(['type', 'tool_result', 'tool_use_id', Items.At(I)['id'], 'content',
+      Items.At(I)['text']]);
+    if Items.At(I)['failed'].AsBoolean then
+      Item['is_error'] := True;
+    Content.Add(Item);
+  end;
+  Result := TData.List;
+  Result.Add(Pairs(['role', 'user', 'content', Content]));
+end;
+
+class function TAnthropic.Said(const Message: TData; out Role: string): string;
+begin
+  Role := Message['role'].AsString;
+  Result := TextOf(Message['content']);
+end;
+
+{ Thoughts are signed together with everything before them. }
+class function TAnthropic.Print(Agent: TAgent; const Tools: TAiTools): string;
+begin
+  Result := ToHex(Sha256(Agent.Model + #0 + Agent.Instructions + #0 +
+    ToJson(ClaudeTools(Tools, False))));
+end;
+
+{ The service refuses thoughts that do not fit, but it takes a conversation without any. }
+class function TAnthropic.WithoutThoughts(const Messages: TData): TData;
+var
+  I, J: Integer;
+  Message, Content: TData;
+begin
+  Result := TData.List;
+  for I := 0 to Messages.Count - 1 do
+  begin
+    Message := Messages.At(I).Copy;
+    if Message['content'].Kind = dkList then
+    begin
+      Content := TData.List;
+      for J := 0 to Message['content'].Count - 1 do
+        if not IsThought(Message['content'].At(J)) then
+          Content.Add(Message['content'].At(J));
+      if Content.Count = 0 then Continue;
+      Message['content'] := Content;
+    end;
+    Result.Add(Message);
+  end;
+end;
+
+function TAnthropic.Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData;
+var
+  Config: TData;
+begin
+  Result := Pairs(['model', Agent.Model, 'max_tokens', Agent.MaxTokens, 'stream', True]);
+  if Agent.Instructions <> '' then
+    Result['system'] := Agent.Instructions;
+  if Tools <> nil then
+    Result['tools'] := ClaudeTools(Tools, IsOwn);
+  Result['messages'] := Messages;
+  Config := TData.Map;
+  if Agent.Effort <> '' then
+    Config['effort'] := Agent.Effort;
+  if not Agent.Output.IsNull then
+    Config['format'] := Pairs(['type', 'json_schema', 'schema', Agent.Output]);
+  if Config.Count > 0 then
+    Result['output_config'] := Config;
+  if IsOwn then
+  begin
+    { What was sent before costs a fraction when it comes again within minutes, as it does with
+      tools and in a conversation. For a single question it would only cost more. }
+    if (Tools <> nil) or (Messages.Count > 1) then
+      Result['cache_control'] := Pairs(['type', 'ephemeral']);
+    if HasFallback(Agent.Model) and Env('AI_FALLBACK', True) then
+      Result['fallbacks'] := 'default';
+  end;
+end;
+
+function TAnthropic.Path(Agent: TAgent): string;
+begin
+  Result := '/messages';
+end;
+
+procedure TAnthropic.Sign(const Request: IHttpRequest; const Key: string; const Body: TData);
+begin
+  Request.WithHeaders(['x-api-key', Key, 'anthropic-version', '2026-10-21']);
+  if Body.Has('fallbacks') then
+    Request.WithHeader('anthropic-beta', 'server-side-fallback-2026-07-01');
+end;
+
+procedure TAnthropic.Change(Index: Integer; const Delta: TData);
 var
   Block, Citations: TData;
   Kind: string;
@@ -525,23 +1236,13 @@ begin
   end;
 end;
 
-procedure TStreamReader.EndBlock(Index: Integer);
-var
-  Input: TData;
+procedure TAnthropic.EndBlock(Index: Integer);
 begin
-  if FInputs[Index] = '' then Exit;
-  try
-    Input := ParseJson(FInputs[Index]);
-  except
-    on E: EParavel do Input := TData.Null;
-  end;
-  { UseTools gives this back to the model as a mistake. }
-  if Input.Kind <> dkMap then
-    Input := Pairs(['INVALID_JSON', FInputs[Index]]);
-  FContent.At(Index)['input'] := Input;
+  if FInputs[Index] <> '' then
+    FContent.At(Index)['input'] := InputOf(FInputs[Index]);
 end;
 
-procedure TStreamReader.Event(const Data: TData);
+procedure TAnthropic.Event(const Data: TData);
 var
   Kind: string;
   I, Index: Integer;
@@ -552,7 +1253,6 @@ begin
   begin
     FMessage := Data['message'];
     FContent := TData.List;
-    FMessage['content'] := FContent;
     FInputs := nil;
   end
   else if Kind = 'error' then
@@ -591,29 +1291,279 @@ begin
     FEnded := True;
 end;
 
-function TStreamReader.Take(const Part: string): Boolean;
+procedure TAnthropic.Finish(var Step: TStep);
 var
-  At, From: Integer;
-  Line: string;
+  I: Integer;
+  Block, Content: TData;
 begin
-  FBuffer := FBuffer + Part;
-  From := 1;
-  At := Pos(#10, FBuffer);
-  while (At > 0) and not FStopped do
+  Step.Reason := FMessage['stop_reason'].AsString;
+  Step.Explanation := FMessage.Get('stop_details.explanation').AsString;
+  Step.Model := FMessage['model'].AsString;
+  Step.Usage := FMessage['usage'];
+  Content := ForHistory(FContent, Step.Reason = 'tool_use');
+  if Content.Count > 0 then
+    Step.Messages.Add(Pairs(['role', 'assistant', 'content', Content]));
+  Step.Text := TextOf(Content);
+  for I := 0 to Content.Count - 1 do
   begin
-    Line := TrimRight(Copy(FBuffer, From, At - From));
-    From := At + 1;
-    { The name of the event is in its data as well. }
-    if StartsWith('data:', Line) then
-      Event(ParseJson(Copy(Line, 6, MaxInt)));
-    At := Pos(#10, FBuffer, From);
+    Block := Content.At(I);
+    if Block['type'].AsString = 'text' then
+      Step.LastText := Block['text'].AsString
+    else if Block['type'].AsString = 'tool_use' then
+      Step.Calls.Add(Pairs(['id', Block['id'], 'name', Block['name'], 'input', Block['input']]));
   end;
-  Delete(FBuffer, 1, From - 1);
-  { The model may think for minutes. This tells the browser that the connection is alive, and it
-    tells us whether the browser is. }
-  if not FStopped and (FPage <> nil) and not FPage.Wait(0) then
-    FStopped := True;
-  Result := not FStopped;
+end;
+
+{ TGemini }
+
+class function TGemini.Provider: string;
+begin
+  Result := 'gemini';
+end;
+
+class function TGemini.UsualModel: string;
+begin
+  Result := 'gemini-3.8-flash';
+end;
+
+class function TGemini.OwnUrl: string;
+begin
+  Result := 'https://generativelanguage.googleapis.com/v1beta';
+end;
+
+class function TGemini.Prefix: string;
+begin
+  Result := 'GEMINI';
+end;
+
+function OnePart(const Part: TData): TData;
+begin
+  Result := TData.List;
+  Result.Add(Part);
+end;
+
+class function TGemini.Say(const Role, Text: string): TData;
+var
+  Name: string;
+begin
+  Name := Role;
+  if Role = 'assistant' then
+    Name := 'model';
+  Result := Pairs(['role', Name, 'parts', OnePart(Pairs(['text', Text]))]);
+end;
+
+class function TGemini.Question(const Text: string; const Files: TData): TData;
+var
+  I: Integer;
+  Parts: TData;
+  Kind: string;
+begin
+  Parts := TData.List;
+  for I := 0 to Files.Count - 1 do
+  begin
+    Kind := Files.At(I)['type'].AsString;
+    if StartsWith('text/', Kind) then
+      Parts.Add(Pairs(['text', Files.At(I)['data']]))
+    else
+      Parts.Add(Pairs(['inlineData', Pairs(['mimeType', Kind, 'data',
+        ToBase64(Files.At(I)['data'].AsString)])]));
+  end;
+  Parts.Add(Pairs(['text', Text]));
+  Result := Pairs(['role', 'user', 'parts', Parts]);
+end;
+
+class function TGemini.Results(const Items: TData): TData;
+var
+  I: Integer;
+  Parts, Item, Text: TData;
+begin
+  Parts := TData.List;
+  for I := 0 to Items.Count - 1 do
+  begin
+    if Items.At(I)['failed'].AsBoolean then
+      Text := Pairs(['error', Items.At(I)['text']])
+    else
+      Text := Pairs(['result', Items.At(I)['text']]);
+    Item := Pairs(['name', Items.At(I)['name'], 'response', Text]);
+    if not Items.At(I)['id'].IsNull then
+      Item['id'] := Items.At(I)['id'];
+    Parts.Add(Pairs(['functionResponse', Item]));
+  end;
+  Result := TData.List;
+  Result.Add(Pairs(['role', 'user', 'parts', Parts]));
+end;
+
+class function TGemini.Said(const Message: TData; out Role: string): string;
+var
+  I: Integer;
+  Part: TData;
+begin
+  Result := '';
+  Role := Message['role'].AsString;
+  if Role = 'model' then
+    Role := 'assistant';
+  for I := 0 to Message['parts'].Count - 1 do
+  begin
+    Part := Message['parts'].At(I);
+    if not Part.Has('text') or Part['thought'].AsBoolean then Continue;
+    { Text files come before the question. }
+    if Role = 'user' then
+      Result := Part['text'].AsString
+    else
+      Result := Result + Part['text'].AsString;
+  end;
+end;
+
+{ Calls are signed by the model that made them. }
+class function TGemini.Print(Agent: TAgent; const Tools: TAiTools): string;
+begin
+  Result := Agent.Model;
+end;
+
+function TGemini.Body(Agent: TAgent; const Messages: TData; const Tools: TAiTools): TData;
+var
+  List, Config: TData;
+  I: Integer;
+  Strict: Boolean;
+  Level: string;
+begin
+  Result := Pairs(['contents', Messages, 'store', False]);
+  if Agent.Instructions <> '' then
+    Result['systemInstruction'] := Pairs(['parts', OnePart(Pairs(['text', Agent.Instructions]))]);
+  if Tools <> nil then
+  begin
+    List := TData.List;
+    Strict := True;
+    for I := 0 to High(Tools) do
+    begin
+      List.Add(Pairs(['name', Tools[I].Name, 'description', Tools[I].Description,
+        'parametersJsonSchema', Tools[I].Parameters]));
+      Strict := Strict and Tools[I].Strict;
+    end;
+    Result['tools'] := OnePart(Pairs(['functionDeclarations', List]));
+    if Strict then
+      Result['toolConfig'] := Pairs(['functionCallingConfig', Pairs(['mode', 'VALIDATED'])]);
+  end;
+  Config := Pairs(['maxOutputTokens', Agent.MaxTokens]);
+  Level := UpperCase(Agent.Effort);
+  { It knows nothing above high. }
+  if (Level = 'XHIGH') or (Level = 'MAX') then
+    Level := 'HIGH';
+  if Level <> '' then
+    Config['thinkingConfig'] := Pairs(['thinkingLevel', Level]);
+  if not Agent.Output.IsNull then
+    Config['responseFormat'] := Pairs(['text', Pairs(['mimeType', 'APPLICATION_JSON', 'schema',
+      Agent.Output])]);
+  Result['generationConfig'] := Config;
+end;
+
+function TGemini.Path(Agent: TAgent): string;
+begin
+  Result := '/models/' + Agent.Model + ':streamGenerateContent?alt=sse';
+end;
+
+procedure TGemini.Sign(const Request: IHttpRequest; const Key: string; const Body: TData);
+begin
+  Request.WithHeader('x-goog-api-key', Key);
+end;
+
+{ A part that is nothing but text }
+function IsPlain(const Part: TData): Boolean;
+begin
+  Result := Part.Has('text') and not Part.Has('thoughtSignature') and
+    not Part['thought'].AsBoolean;
+end;
+
+procedure TGemini.Event(const Data: TData);
+var
+  Candidate, Parts, Last: TData;
+  I: Integer;
+begin
+  if Data.Has('error') then
+    raise EAi.Create(Data.Get('error.status').AsString, 'The model broke off: ' +
+      Data.Get('error.message').AsString);
+  if FParts.Kind <> dkList then
+    FParts := TData.List;
+  if Data.Has('usageMetadata') then
+    FUsage := Data['usageMetadata'];
+  if Data.Has('modelVersion') then
+    FModel := Data['modelVersion'].AsString;
+  if not Data.Get('promptFeedback.blockReason').IsNull then
+  begin
+    FReason := Data.Get('promptFeedback.blockReason').AsString;
+    FEnded := True;
+  end;
+  if Data['candidates'].Count = 0 then Exit;
+  Candidate := Data['candidates'].At(0);
+  Parts := Candidate.Get('content.parts');
+  for I := 0 to Parts.Count - 1 do
+  begin
+    { A signature belongs to its part, so only parts without one may become a longer one. }
+    if (FParts.Count > 0) and IsPlain(Parts.At(I)) and IsPlain(FParts.At(FParts.Count - 1)) then
+    begin
+      Last := FParts.At(FParts.Count - 1);
+      Last['text'] := Last['text'].AsString + Parts.At(I)['text'].AsString;
+    end
+    else
+      FParts.Add(Parts.At(I));
+    if not Parts.At(I)['thought'].AsBoolean then
+      Write(Parts.At(I)['text'].AsString);
+  end;
+  if not Candidate['finishReason'].IsNull then
+  begin
+    FReason := Candidate['finishReason'].AsString;
+    FExplanation := Candidate['finishMessage'].AsString;
+    FEnded := True;
+  end;
+end;
+
+procedure TGemini.Finish(var Step: TStep);
+var
+  I: Integer;
+  Call, Message: TData;
+  Role: string;
+begin
+  Message := Pairs(['role', 'model', 'parts', FParts]);
+  Step.Model := FModel;
+  Step.Explanation := FExplanation;
+  Step.Text := Said(Message, Role);
+  Step.LastText := Step.Text;
+  Step.Usage['cache_read_input_tokens'] := FUsage['cachedContentTokenCount'].AsInteger;
+  Step.Usage['input_tokens'] := Max(0, FUsage['promptTokenCount'].AsInteger -
+    FUsage['cachedContentTokenCount'].AsInteger);
+  Step.Usage['output_tokens'] := FUsage['candidatesTokenCount'].AsInteger +
+    FUsage['thoughtsTokenCount'].AsInteger;
+  if FReason = 'STOP' then
+  begin
+    Step.Reason := 'end_turn';
+    for I := 0 to FParts.Count - 1 do
+      if FParts.At(I).Has('functionCall') then
+      begin
+        Call := FParts.At(I)['functionCall'];
+        Step.Calls.Add(Pairs(['id', Call['id'], 'name', Call['name'], 'input', Call['args']]));
+        { No arguments can be no field at all. }
+        if Call['args'].IsNull then
+          Step.Calls.At(Step.Calls.Count - 1)['input'] := TData.Map;
+        Step.Reason := 'tool_use';
+      end;
+    if FParts.Count > 0 then
+      Step.Messages.Add(Message);
+  end
+  else if (FReason = 'MAX_TOKENS') or (FReason = 'CONTINUATION') then
+  begin
+    { A call may be cut in the middle, so only the text is kept. }
+    Step.Reason := 'max_tokens';
+    if Step.Text <> '' then
+      Step.Messages.Add(Say('assistant', Step.Text));
+  end
+  else if StartsWith('MALFORMED_', FReason) or (FReason = 'UNEXPECTED_TOOL_CALL') then
+    Step.Reason := 'schema_enforcement_failed'
+  else if (FReason = 'SAFETY') or (FReason = 'RECITATION') or (FReason = 'LANGUAGE') or
+    (FReason = 'BLOCKLIST') or (FReason = 'PROHIBITED_CONTENT') or (FReason = 'SPII') or
+    (FReason = 'ESCALATION') or (FReason = 'OTHER') then
+    Step.Reason := 'refusal'
+  else
+    raise EAi.Create(FReason, Trim('The model broke off: ' + FReason + ' ' + FExplanation));
 end;
 
 { TAiTool }
@@ -695,9 +1645,18 @@ begin
   Result := TData.Null;
 end;
 
+function TAgent.Provider: string;
+begin
+  Result := Setting('AI_PROVIDER', DefaultProvider);
+end;
+
 function TAgent.Model: string;
 begin
-  Result := Setting('AI_MODEL', DefaultModel);
+  Result := '';
+  if Provider = Setting('AI_PROVIDER', DefaultProvider) then
+    Result := Env('AI_MODEL');
+  if Result = '' then
+    Result := ServiceOf(Provider).UsualModel;
 end;
 
 function TAgent.Effort: string;
@@ -725,20 +1684,11 @@ begin
 end;
 
 function TAgent.Attach(const Content, ContentType: string): TAgent;
-var
-  Source: TData;
-  Kind: string;
 begin
-  if StartsWith('text/', ContentType) then
-    Source := Pairs(['type', 'text', 'media_type', 'text/plain', 'data', Content])
-  else
-    Source := Pairs(['type', 'base64', 'media_type', ContentType, 'data', ToBase64(Content)]);
-  Kind := 'document';
-  if StartsWith('image/', ContentType) then
-    Kind := 'image'
-  else if not StartsWith('text/', ContentType) and (ContentType <> 'application/pdf') then
+  if not StartsWith('text/', ContentType) and not StartsWith('image/', ContentType) and
+    (ContentType <> 'application/pdf') then
     raise EParavel.CreateFmt('An agent cannot read %s, only images, PDF and text.', [ContentType]);
-  FAttached.Add(Pairs(['type', Kind, 'source', Source]));
+  FAttached.Add(Pairs(['type', ContentType, 'data', Content]));
   Result := Self;
 end;
 
@@ -748,13 +1698,15 @@ var
 begin
   if Odd(Length(Values)) then
     raise EParavel.Create('Messages have a role and a text in turn, but the last text is missing.');
+  if FProvider = '' then
+    FProvider := Provider;
   for I := 0 to Length(Values) div 2 - 1 do
   begin
     { Instructions that come from a page would be those of the user. }
     if (Values[I * 2] <> 'user') and (Values[I * 2] <> 'assistant') then
       raise EParavel.CreateFmt('The role of a message is user or assistant, not "%s".',
         [Values[I * 2]]);
-    FMessages.Add(Pairs(['role', Values[I * 2], 'content', Values[I * 2 + 1]]));
+    FMessages.Add(ServiceOf(FProvider).Say(Values[I * 2], Values[I * 2 + 1]));
   end;
   Result := Self;
 end;
@@ -787,6 +1739,7 @@ begin
   FId := Id;
   FVersion := Row['version'].AsInteger;
   FPrint := Row['fingerprint'].AsString;
+  FProvider := Row['provider'].AsString;
   FMessages := ParseJson(Row['messages'].AsString);
 end;
 
@@ -803,25 +1756,29 @@ begin
     FId := RandomToken(16);
     FVersion := 1;
     DB.Statement('insert into `ai_conversations` (`id`, `owner_type`, `owner_id`, `agent`, ' +
-      '`title`, `fingerprint`, `messages`, `version`, `created_at`, `updated_at`) values ' +
-      '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [FId, FOwnerType, FOwnerKey, ClassName,
-      CharCopy(Trim(StringReplace(Text, #10, ' ', [rfReplaceAll])), 1, 100), FPrint,
+      '`title`, `provider`, `fingerprint`, `messages`, `version`, `created_at`, `updated_at`) ' +
+      'values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [FId, FOwnerType, FOwnerKey, ClassName,
+      CharCopy(Trim(StringReplace(Text, #10, ' ', [rfReplaceAll])), 1, 100), FProvider, FPrint,
       ToJson(FMessages), FVersion, Now, Now]);
   end
   else
   begin
-    if DB.Statement('update `ai_conversations` set `fingerprint` = ?, `messages` = ?, ' +
-      '`version` = ?, `updated_at` = ? where `id` = ? and `version` = ?', [FPrint,
-      ToJson(FMessages), FVersion + 1, Now, FId, FVersion]) = 0 then
+    if DB.Statement('update `ai_conversations` set `provider` = ?, `fingerprint` = ?, ' +
+      '`messages` = ?, `version` = ?, `updated_at` = ? where `id` = ? and `version` = ?',
+      [FProvider, FPrint, ToJson(FMessages), FVersion + 1, Now, FId, FVersion]) = 0 then
     begin
       { Another request went on with it meanwhile. Nothing of it is lost, but the thoughts of this
         prompt do not know the other one. }
       Mine := TData.List;
       for I := Before to FMessages.Count - 1 do
         Mine.Add(FMessages.At(I));
-      Mine := WithoutThoughts(Mine);
       with FindConversation(FId, FOwnerType, FOwnerKey) do
       begin
+        if Items['provider'].AsString = FProvider then
+          Mine := ServiceOf(FProvider).WithoutThoughts(Mine)
+        else
+          Mine := Carry(Mine, FProvider, Items['provider'].AsString);
+        FProvider := Items['provider'].AsString;
         FVersion := Items['version'].AsInteger;
         FPrint := Items['fingerprint'].AsString;
         All := ParseJson(Items['messages'].AsString);
@@ -839,134 +1796,34 @@ begin
   Guard.Commit;
 end;
 
-function ToolsData(const Tools: TAiTools; Eager: Boolean): TData;
-var
-  I: Integer;
-  Item: TData;
-begin
-  Result := TData.List;
-  for I := 0 to High(Tools) do
-  begin
-    Item := Pairs(['name', Tools[I].Name, 'description', Tools[I].Description, 'input_schema',
-      Tools[I].Parameters]);
-    if Tools[I].Strict then
-      Item['strict'] := True;
-    { Long values come while they are written, so the connection is not silent. UseTools looks
-      whether they fit. A gateway may not know it. }
-    if Eager then
-      Item['eager_input_streaming'] := True;
-    Result.Add(Item);
-  end;
-end;
-
-function TAgent.NewPrint(const Tools: TAiTools): string;
-begin
-  Result := ToHex(Sha256(Model + #0 + Instructions + #0 + ToJson(ToolsData(Tools, False))));
-end;
-
-function TAgent.RequestBody(const Messages: TData; const Tools: TAiTools): TData;
-var
-  Config: TData;
-begin
-  Result := Pairs(['model', Model, 'max_tokens', MaxTokens, 'stream', True]);
-  if Instructions <> '' then
-    Result['system'] := Instructions;
-  if Tools <> nil then
-    Result['tools'] := ToolsData(Tools, IsOwnService);
-  Result['messages'] := Messages;
-  Config := TData.Map;
-  if Effort <> '' then
-    Config['effort'] := Effort;
-  if not Output.IsNull then
-    Config['format'] := Pairs(['type', 'json_schema', 'schema', Output]);
-  if Config.Count > 0 then
-    Result['output_config'] := Config;
-  if IsOwnService then
-  begin
-    { What was sent before costs a fraction when it comes again within minutes, as it does with
-      tools and in a conversation. For a single question it would only cost more. }
-    if (Tools <> nil) or (Messages.Count > 1) then
-      Result['cache_control'] := Pairs(['type', 'ephemeral']);
-    if HasFallback(Model) and Env('AI_FALLBACK', True) then
-      Result['fallbacks'] := 'default';
-  end;
-  Prepare(Result);
-end;
-
-{ Asks once, and returns the message of the model. NULL when the receiver has ended it }
-function TAgent.Ask(const Messages: TData; const Tools: TAiTools; Receiver: TAiReceiver;
-  var Written: Boolean): TData;
-var
-  Reader: TStreamReader;
-  Request: IHttpRequest;
-  Reply: IHttpResponse;
-  Body: TData;
-  Key: string;
-begin
-  Key := Env('ANTHROPIC_API_KEY');
-  if Key = '' then
-    raise EAi.Create('authentication_error', 'ANTHROPIC_API_KEY is missing in .env.');
-  Body := RequestBody(Messages, Tools);
-  Reader := TStreamReader.Create;
-  try
-    Reader.FReceiver := Receiver;
-    Reader.FGap := Written;
-    Reader.FPage := FOutput;
-    Request := Http.BaseUrl(Setting('AI_URL', ServiceUrl))
-      .WithHeaders(['x-api-key', Key, 'anthropic-version', ServiceVersion]);
-    if Body.Has('fallbacks') then
-      Request.WithHeader('anthropic-beta', FallbackHeader);
-    try
-      Reply := Request.Timeout(Timeout).Retry(3, 1000).Receive(Reader.Take)
-        .Post('/v1/messages', Body);
-    except
-      on E: EHttpConnection do
-        raise EAi.Create('connection', E.Message);
-    end;
-    Written := Written or Reader.FWritten;
-    if Reader.FStopped then
-      Exit(TData.Null);
-    if not Reply.Successful then
-      raise EAi.Create(Reply.Json('error.type').AsString, Format(
-        'The model cannot be asked (%d): %s', [Reply.Status,
-        Reply.Json('error.message').AsString]), Reply.Status);
-    if not Reader.FEnded then
-      raise EAi.Create('stream', 'The answer of the model ended in the middle.');
-    Result := Reader.FMessage;
-  finally
-    Reader.Free;
-  end;
-end;
-
-{ Returns the message with the results }
-function TAgent.UseTools(const Content: TData; const Tools: TAiTools; Answer: TAiAnswer): TData;
+{ Returns maps with id, name, text and failed. The calls have id, name and input. }
+function TAgent.UseTools(const Calls: TData; const Tools: TAiTools; Answer: TAiAnswer): TData;
 var
   I, J: Integer;
-  Block, Results, Item: TData;
+  Call: TData;
   Tool: TAiTool;
   Text: string;
   Failed: Boolean;
 begin
-  Results := TData.List;
-  for I := 0 to Content.Count - 1 do
+  Result := TData.List;
+  for I := 0 to Calls.Count - 1 do
   begin
-    Block := Content.At(I);
-    if Block['type'].AsString <> 'tool_use' then Continue;
+    Call := Calls.At(I);
     Tool := nil;
     for J := 0 to High(Tools) do
-      if Tools[J].Name = Block['name'].AsString then
+      if Tools[J].Name = Call['name'].AsString then
         Tool := Tools[J];
     Failed := True;
     if Tool = nil then
       Text := 'There is no such tool.'
-    else if Block['input'].Has('INVALID_JSON') then
-      Text := ToJson(Block['input'])
+    else if Call['input'].Has('INVALID_JSON') then
+      Text := ToJson(Call['input'])
     else
     begin
-      Text := Mistake(Tool.Parameters, Block['input']);
+      Text := Mistake(Tool.Parameters, Call['input']);
       if Text = '' then
       try
-        Text := Tool.Handle(Block['input']);
+        Text := Tool.Handle(Call['input']);
         Failed := False;
       except
         on E: EAiTool do
@@ -974,7 +1831,7 @@ begin
         on E: Exception do
         begin
           Logger.Error('The tool ' + Tool.Name + ' has failed: ' + E.Message, ['input',
-            Block['input']]);
+            Call['input']]);
           Text := 'The tool has failed.';
         end;
       end;
@@ -982,14 +1839,10 @@ begin
     { A result without any text looks to the model as if something was missing. }
     if Text = '' then
       Text := '(nothing)';
-    Item := Pairs(['type', 'tool_result', 'tool_use_id', Block['id'], 'content', Text]);
-    if Failed then
-      Item['is_error'] := True;
-    Results.Add(Item);
-    Answer.FToolCalls.Add(Pairs(['name', Block['name'], 'input', Block['input'], 'result', Text,
+    Result.Add(Pairs(['id', Call['id'], 'name', Call['name'], 'text', Text, 'failed', Failed]));
+    Answer.FToolCalls.Add(Pairs(['name', Call['name'], 'input', Call['input'], 'result', Text,
       'failed', Failed]));
   end;
-  Result := Pairs(['role', 'user', 'content', Results]);
 end;
 
 procedure AddUsage(const Sum, Usage: TData);
@@ -1004,16 +1857,11 @@ begin
 end;
 
 { The JSON is in the last text. When two models wrote it, it can be in all of them together. }
-function DataOf(const Content, Schema: TData): TData;
+function DataOf(const Step: TStep; const Schema: TData): TData;
 var
-  I: Integer;
-  Text, Last: string;
+  Text: string;
 begin
-  Last := '';
-  for I := 0 to Content.Count - 1 do
-    if (Content.At(I)['type'].AsString = 'text') and (Content.At(I)['text'].AsString <> '') then
-      Last := Content.At(I)['text'].AsString;
-  for Text in [Last, TextOf(Content)] do
+  for Text in [Step.LastText, Step.Text] do
   try
     Result := ParseJson(Text);
     if Mistake(Schema, Result, 'answer') = '' then Exit;
@@ -1034,7 +1882,8 @@ begin
     Result := True;
     SetLength(FakePrompts, Length(FakePrompts) + 1);
     FakePrompts[High(FakePrompts)] := ToJson(Pairs(['agent', Agent.ClassName, 'prompt', Text,
-      'instructions', Agent.Instructions, 'model', Agent.Model]));
+      'instructions', Agent.Instructions, 'provider', Agent.Provider, 'model',
+      Agent.Model]));
     { The last one comes first, so a test can say something else than what its Setup says. }
     for I := High(Fakes) downto 0 do
     begin
@@ -1059,107 +1908,112 @@ begin
   end;
 end;
 
-{ A message like that of the service }
-function FakeMessage(const Answer: TData; Receiver: TAiReceiver; Written: Boolean): TData;
+{ An answer as if it came from the service }
+function FakeStep(Service: TService; const Answer: TData): TStep;
 var
-  Reader: TStreamReader;
-  Text, Word: string;
+  Word: string;
 begin
-  Text := Answer.AsString;
-  Reader := TStreamReader.Create;
-  try
-    Reader.FReceiver := Receiver;
-    Reader.FGap := Written;
-    { Word by word, so that a test sees that it comes in parts }
-    for Word in SplitText(StringReplace(Text, ' ', ' '#0, [rfReplaceAll]), #0) do
-      if not Reader.Write(Word) then
-        Exit(TData.Null);
-  finally
-    Reader.Free;
-  end;
-  Result := Pairs(['model', 'fake', 'stop_reason', 'end_turn', 'usage', TData.Map, 'content',
-    ParseJson('[{"type":"text","text":' + JsonText(Text) + '}]')]);
+  Result := Default(TStep);
+  Result.Reason := Stopped;
+  Result.Model := 'fake';
+  Result.Text := Answer.AsString;
+  Result.LastText := Result.Text;
+  Result.Usage := TData.Map;
+  Result.Calls := TData.List;
+  Result.Messages := TData.List;
+  Result.Messages.Add(Service.Say('assistant', Result.Text));
+  { Word by word, so that a test sees that it comes in parts }
+  for Word in SplitText(StringReplace(Result.Text, ' ', ' '#0, [rfReplaceAll]), #0) do
+    if not Service.Write(Word) then Exit;
+  Result.Reason := 'end_turn';
+end;
+
+procedure Append(const List, More: TData);
+var
+  I: Integer;
+begin
+  for I := 0 to More.Count - 1 do
+    List.Add(More.At(I));
 end;
 
 function TAgent.Run(const Text: string; Receiver: TAiReceiver): TAiAnswer;
 var
   Mine: TAiTools;
-  Messages, Message, Content, Reply, Faked: TData;
-  I, Before, Tries: Integer;
-  Print, Reason: string;
-  Written, UsesTools: Boolean;
+  Messages, Faked: TData;
+  Kind: TServiceClass;
+  Service: TService;
+  Step: TStep;
+  Before, Tries: Integer;
+  Print: string;
+  Written: Boolean;
 begin
   Result := TAiAnswer.Create;
   Mine := Tools;
+  Kind := ServiceOf(Provider);
   { FMessages stays as it is until the end. After an error the conversation goes on from there. }
-  Print := NewPrint(Mine);
-  if (FPrint <> '') and (Print <> FPrint) then
-    Messages := WithoutThoughts(FMessages)
+  Print := Kind.Print(Self, Mine);
+  if (FProvider <> '') and (FProvider <> Kind.Provider) then
+    Messages := Carry(FMessages, FProvider, Kind.Provider)
+  else if (FPrint <> '') and (Print <> FPrint) then
+    Messages := Kind.WithoutThoughts(FMessages)
   else
     Messages := FMessages.Copy;
   Before := Messages.Count;
-  if FAttached.Count > 0 then
-  begin
-    Content := FAttached.Copy;
-    Content.Add(Pairs(['type', 'text', 'text', Text]));
-  end
-  else
-    Content := Text;
-  Messages.Add(Pairs(['role', 'user', 'content', Content]));
+  Messages.Add(Kind.Question(Text, FAttached));
   Written := False;
-  UsesTools := False;
   Tries := 0;
   repeat
     if Result.FSteps >= MaxSteps then
       raise EAi.Create('steps', Format('%s is not done after %d steps, see MaxSteps.', [ClassName,
         MaxSteps]));
     Inc(Result.FSteps);
-    if FakeAnswer(Self, Text, Faked) then
-      Reply := FakeMessage(Faked, Receiver, Written)
-    else
-      Reply := Ask(Messages, Mine, Receiver, Written);
-    if Reply.IsNull then
-    begin
-      Result.FStopReason := Stopped;
-      Exit;
+    Service := Kind.Create;
+    try
+      Service.FReceiver := Receiver;
+      Service.FGap := Written;
+      Service.FPage := FOutput;
+      if FakeAnswer(Self, Text, Faked) then
+        Step := FakeStep(Service, Faked)
+      else
+        Step := Service.Ask(Self, Messages, Mine);
+      Written := Written or Service.FWritten;
+    finally
+      Service.Free;
     end;
-    AddUsage(Result.FUsage, Reply['usage']);
-    Reason := Reply['stop_reason'].AsString;
-    Content := Reply['content'];
+    Result.FStopReason := Step.Reason;
+    if Step.Reason = Stopped then Exit;
+    AddUsage(Result.FUsage, Step.Usage);
     { Nothing of such an answer may be used, but the next one can be right. }
-    if (Reason = 'schema_enforcement_failed') and (Tries = 0) and not Written then
+    if (Step.Reason = 'schema_enforcement_failed') and (Tries = 0) and not Written then
     begin
       Inc(Tries);
       Continue;
     end;
-    if Reason = 'schema_enforcement_failed' then
-      raise EAi.Create(Reason, 'The model found no answer that has the form of the schema.');
-    if Reason = 'refusal' then
-      raise EAiRefused.Create(Reason, Trim('The model refuses to answer. ' +
-        Reply.Get('stop_details.explanation').AsString));
-    UsesTools := Reason = 'tool_use';
-    Content := ForHistory(Content, UsesTools);
-    if Content.Count > 0 then
-      Messages.Add(Pairs(['role', 'assistant', 'content', Content]));
-    if UsesTools then
+    if Step.Reason = 'schema_enforcement_failed' then
+      raise EAi.Create(Step.Reason, 'The model found no answer that has the form of the schema.');
+    if Step.Reason = 'refusal' then
+      raise EAiRefused.Create(Step.Reason, Trim('The model refuses to answer. ' +
+        Step.Explanation));
+    Append(Messages, Step.Messages);
+    if Step.Reason = 'tool_use' then
     begin
-      Message := UseTools(Content, Mine, Result);
-      if Message['content'].Count = 0 then
+      if Step.Calls.Count = 0 then
         raise EAi.Create('stream', 'The model wants a tool but does not say which.');
-      Messages.Add(Message);
+      Append(Messages, Kind.Results(UseTools(Step.Calls, Mine, Result)));
     end;
   { pause_turn: a tool of the service itself needs more time, and it wants to be asked again. }
-  until not UsesTools and (Reason <> 'pause_turn') and (Reason <> 'schema_enforcement_failed');
-  Result.FStopReason := Reason;
-  Result.FModel := Reply['model'].AsString;
-  Result.FText := TextOf(Content);
+  until (Step.Reason <> 'tool_use') and (Step.Reason <> 'pause_turn') and
+    (Step.Reason <> 'schema_enforcement_failed');
+  Result.FModel := Step.Model;
+  Result.FText := Step.Text;
   if not Output.IsNull then
   begin
     if Result.IsCut then
-      raise EAi.Create(Reason, 'The answer is cut off, see MaxTokens.');
-    Result.FData := DataOf(Content, Output);
+      raise EAi.Create(Step.Reason, 'The answer is cut off, see MaxTokens.');
+    Result.FData := DataOf(Step, Output);
   end;
   FMessages := Messages;
+  FProvider := Kind.Provider;
   FPrint := Print;
   FAttached := TData.List;
   if FSaved then
@@ -1306,7 +2160,7 @@ var
   Input, Body, Rows, Numbers: TData;
   Request: IHttpRequest;
   Reply: IHttpResponse;
-  Text, Key: string;
+  Text, Key, Url: string;
   I, J, Size: Integer;
 begin
   Input := TData.List;
@@ -1333,10 +2187,12 @@ begin
     Input]);
   if Dimensions > 0 then
     Body['dimensions'] := Dimensions;
-  Request := Http.BaseUrl(Setting('AI_EMBEDDINGS_URL', 'https://api.openai.com/v1')).Timeout(60)
-    .Retry(3, 1000);
-  { A server of your own may need none. }
+  Url := Setting('AI_EMBEDDINGS_URL', TOpenAi.OwnUrl);
+  Request := Http.BaseUrl(Url).Timeout(60).Retry(3, 1000);
+  { A server of your own may need none, and it must not get the key for OpenAI. }
   Key := Env('AI_EMBEDDINGS_KEY');
+  if (Key = '') and (Url = TOpenAi.OwnUrl) then
+    Key := Env('OPENAI_API_KEY');
   if Key <> '' then
     Request.WithToken(Key);
   try
@@ -1400,6 +2256,7 @@ begin
     Str('owner_id');
     Str('agent');
     Str('title');
+    Str('provider');
     Str('fingerprint');
     LongText('messages');
     Int('version');
@@ -1427,20 +2284,21 @@ end;
 
 class function Ai.MessagesOf(const Id: string; User: TModel): TData;
 var
-  All, Message: TData;
+  Row, All: TData;
+  Service: TServiceClass;
   I: Integer;
-  Text: string;
+  Role, Text: string;
 begin
-  All := ParseJson(FindConversation(Id, User.Info.MorphType, User.Key.AsString)['messages']
-    .AsString);
+  Row := FindConversation(Id, User.Info.MorphType, User.Key.AsString);
+  Service := ServiceOf(Row['provider'].AsString);
+  All := ParseJson(Row['messages'].AsString);
   Result := TData.List;
   for I := 0 to All.Count - 1 do
   begin
-    Message := All.At(I);
-    { The results of tools are messages of the user without a text. }
-    Text := TextOf(Message['content']);
+    { Calls of tools and their results have no text. }
+    Text := Service.Said(All.At(I), Role);
     if Text <> '' then
-      Result.Add(Pairs(['role', Message['role'], 'text', Text]));
+      Result.Add(Pairs(['role', Role, 'text', Text]));
   end;
 end;
 

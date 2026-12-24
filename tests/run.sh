@@ -9,7 +9,9 @@ OUT=build/tests
 rm -rf "$OUT"
 mkdir -p "$OUT/units" "$OUT/work"
 # The environment goes before what a test sets.
-unset ANTHROPIC_API_KEY AI_URL AI_MODEL AI_EFFORT
+unset AI_PROVIDER AI_MODEL AI_EFFORT AI_EMBEDDINGS_URL AI_EMBEDDINGS_KEY AI_EMBEDDINGS_MODEL
+unset OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY XAI_API_KEY
+unset OPENAI_URL ANTHROPIC_URL GEMINI_URL XAI_URL
 compile -gl -Cr -Co -FU"$OUT/units" -FE"$OUT" tests/ParavelTests.dpr
 "$OUT/ParavelTests" "$OUT/work"
 
