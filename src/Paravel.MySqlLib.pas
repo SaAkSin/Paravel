@@ -161,6 +161,14 @@ begin
     raise Exception.Create('The MySQL client library was not found. ' +
       'Install it with: brew install mysql-client@8.4');
   Loaded := LoadLibrary(Path);
+{$ifndef DARWIN}
+  { Without the packages for developers, the file only has the name with its version:
+    24 is 8.4, and 21 is 8.0. }
+  if (Loaded = NilHandle) and (Path = FileName) then
+    Loaded := LoadLibrary(FileName + '.24');
+  if (Loaded = NilHandle) and (Path = FileName) then
+    Loaded := LoadLibrary(FileName + '.21');
+{$endif}
   if Loaded = NilHandle then
     raise Exception.Create('The MySQL client library cannot be loaded: ' + GetLoadErrorStr);
   @mysql_server_init := Find('mysql_server_init');
