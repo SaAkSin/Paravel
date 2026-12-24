@@ -36,6 +36,7 @@ lib/
 /build/
 /examples/*/bin/
 /examples/*/tests/bin/
+/examples/*/tests/storage/
 /examples/*/storage/
 /examples/*/database/*.sqlite*
 .DS_Store
