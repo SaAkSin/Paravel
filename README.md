@@ -95,7 +95,7 @@ tests/run.sh
 
 ARTGRAMMER – [@SaAkSin](https://github.com/SaAkSin)
 
-MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)).
+Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)).
 
 <https://github.com/SaAkSin/Paravel>
 
