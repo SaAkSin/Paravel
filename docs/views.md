@@ -83,6 +83,7 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 | 레이아웃 | `@extends`, `@section`, `@yield`, `@parent`, `@hasSection`, `@sectionMissing` |
 | 조각 | `@include`, `@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, `@each`, `@props` |
 | 쌓기 | `@push`, `@pushOnce`, `@prepend`, `@stack`, `@once` |
+| CSS와 JavaScript | `@vite`, `@viteReactRefresh`([설명](assets.md)) |
 | 폼과 태그 | `@csrf`, `@method`, `@error`, `@checked`, `@selected`, `@disabled`, `@readonly`, `@required`, `@class`, `@style` |
 | 그 밖 | `@json`, `@js`, `@session`, `@lang`, `@dump`, `@verbatim` |
 
@@ -90,7 +91,7 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 
 | 종류 | 함수 |
 | --- | --- |
-| 주소 | `route`, `route_is`, `url`, `url_previous`, `asset` |
+| 주소 | `route`, `route_is`, `url`, `url_previous`, `asset`, `Vite::asset` |
 | 요청 | `request`, `session`, `old`, `csrf_token`, `csrf_field` |
 | 글 | `strlen`, `strtoupper`, `strtolower`, `ucfirst`, `ucwords`, `trim`, `str_replace`, `substr`, `str_repeat`, `str_contains`, `nl2br`, `e`, `Str::limit`, `Str::slug`, `Str::plural`, `Str::title` |
 | 숫자와 날짜 | `number_format`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `date`, `now` |
