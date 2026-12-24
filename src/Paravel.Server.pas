@@ -51,7 +51,11 @@ type
     destructor Destroy; override;
   end;
 
+  TSocketHandler = class;
+
   TServerReply = class
+  private
+    FBegun: Boolean;
   public
     Status: Integer;
     Headers: THeaders;
@@ -59,9 +63,44 @@ type
     { Sends a part of a file instead of Body }
     FileName: string;
     FileStart, FileSize: Int64;
+    { With the status 101: the connection becomes a websocket, and this gets what comes. }
+    Upgrade: TSocketHandler;
+    { The answer has broken off. The browser gets to know it. }
+    Broken: Boolean;
     constructor Create;
     destructor Destroy; override;
+    { Sends the head now. Status and Headers stay as they are from here on, and the body is what
+      Write gets. False when there are too many such answers already. Without a server, Write
+      puts everything into Body. }
+    function BeginStream: Boolean; virtual;
+    { Returns at once, unless the browser is slow. False when it has gone, or the server stops }
+    function Write(const Text: string): Boolean; virtual;
+    function IsOpen: Boolean; virtual;
+    property Begun: Boolean read FBegun;
   end;
+
+  { One websocket. Everything of it belongs to the thread of the loop. }
+  TServerSocket = class
+  private
+    FClient: TObject;
+  public
+    { For the handler, which has to free it in Closed }
+    Data: TObject;
+    procedure Send(const Text: string);
+    procedure Close(Code: Integer; const Reason: string = '');
+  end;
+
+  { Its methods are called in the thread of the loop. All browsers wait while they run, so they
+    must not ask a database or another server. }
+  TSocketHandler = class
+  public
+    procedure Opened(Socket: TServerSocket); virtual;
+    procedure Received(Socket: TServerSocket; const Text: string); virtual; abstract;
+    procedure Closed(Socket: TServerSocket); virtual;
+  end;
+
+  { For Post }
+  TLoopCall = procedure(const Text: string);
 
   { It is called in a worker thread, and must not raise. }
   TServerHandler = procedure(Request: TServerRequest; Reply: TServerReply);
@@ -76,6 +115,12 @@ type
     Reply: TServerReply;
     { Only for the thread of the loop. nil when the browser has gone }
     Client: TLSocket;
+    { For streams, under the lock of the server: what the loop has not taken yet }
+    Pieces: string;
+    Gone: Boolean;
+    { Rings when Pieces was taken, and when the browser goes }
+    Taken: PRTLEvent;
+    constructor Create;
     destructor Destroy; override;
   end;
 
@@ -97,9 +142,18 @@ type
     FPort: Word;
     FBodyLimit: Int64;
     FWorkerCount: Integer;
-    FWorkers: array of TServerWorker;
+    { Those of FRetired have stopped, or will soon. }
+    FWorkers, FRetired: TList;
     FLock: TRTLCriticalSection;
     FWaiting, FDone: TList;
+    { Jobs with new Pieces }
+    FStreamed: TList;
+    FStreams, FStreamLimit: Integer;
+    { Of Post }
+    FCalls: array of record
+      Call: TLoopCall;
+      Text: string;
+    end;
     FWork: PRTLEvent;
     { Workers write into one end, and the loop waits for the other one. }
     FBell: TLHandle;
@@ -117,6 +171,8 @@ type
     function TakeJob: TServerJob;
     procedure FinishJob(Job: TServerJob);
     procedure CloseIdle;
+    procedure Retire(Worker: TServerWorker);
+    procedure FreeRetired;
   public
     constructor Create(AHandler: TServerHandler);
     destructor Destroy; override;
@@ -126,11 +182,16 @@ type
     procedure Run;
     { For any thread, and for a signal }
     procedure Stop;
+    { Calls it with this text in the thread of the loop, soon. For any thread }
+    procedure Post(Call: TLoopCall; const Text: string);
     property Host: string read FHost;
     property Port: Word read FPort;
     { In bytes. 32 MB without a change }
     property BodyLimit: Int64 read FBodyLimit write FBodyLimit;
     property WorkerCount: Integer read FWorkerCount write FWorkerCount;
+    { How many answers can be streams at the same time. Each has a thread for itself, so that the
+      workers stay free for the others. 200 without a change }
+    property StreamLimit: Integer read FStreamLimit write FStreamLimit;
     { In each worker before it ends, for its connection to the database }
     property OnThreadEnd: TProcedure read FOnThreadEnd write FOnThreadEnd;
   end;
@@ -151,6 +212,14 @@ const
     per minute could take all connections. }
   HeadTime = 20 * 1000;
   ChunkSize = 64 * 1024;
+  { A stream waits when so much of it has not been sent. }
+  PiecesLimit = 256 * 1024;
+  { For one message of a websocket, and for what waits to be sent to it }
+  SocketLimit = 64 * 1024;
+  SocketOutputLimit = 4 * 1024 * 1024;
+  { A silent websocket is asked whether it is still there, and closed without an answer. }
+  PingTime = 30 * 1000;
+  SilentTime = 75 * 1000;
 
 type
   { Waits for the sockets with poll. The version of lNet for Linux can leave
@@ -169,7 +238,7 @@ type
   end;
 
   TClientState = (csHead, csBody, csChunkHead, csChunkData, csTrailer, csBusy, csSending,
-    csClosing);
+    csSocket, csClosing);
 
   TClient = class(TLSocket)
   private
@@ -181,13 +250,24 @@ type
     FRequest: TServerRequest;
     FBodyUsed: Integer;
     FNeeded: Int64;
-    FKeep: Boolean;
+    { FNewer: the browser speaks HTTP/1.1 }
+    FKeep, FNewer: Boolean;
     FJob: TServerJob;
     FOutput: string;
     FSent: Integer;
     FFile: TFileStream;
     FFileLeft: Int64;
     FSeen, FBegun: QWord;
+    { The end of a stream whose job is over }
+    FRest: string;
+    FStreaming, FSkipBody, FBroken: Boolean;
+    FSocket: TServerSocket;
+    FHandler: TSocketHandler;
+    { The parts of a message that have come }
+    FMessage: string;
+    FHeard, FAsked: QWord;
+    { FEnding: closes after the output. FDrop: closes soon, without sending any more }
+    FInMessage, FEnding, FDrop: Boolean;
     procedure Read;
     procedure Advance;
     function TakeLine(out Line: string): Boolean;
@@ -198,7 +278,14 @@ type
     procedure RequestIsComplete;
     procedure Refuse(Status: Integer);
     procedure Answer(Reply: TServerReply; const Method: string);
+    function HeadOf(Reply: TServerReply; const More: string): string;
+    procedure TakePieces;
+    procedure EndStream(Job: TServerJob);
     procedure SendMore;
+    procedure OpenSocket;
+    procedure ReadFrame;
+    procedure SendFrame(Kind: Byte; const Text: string);
+    procedure CloseSocket(Code: Integer; const Reason: string);
     procedure SetPaused(Value: Boolean);
   public
     destructor Destroy; override;
@@ -218,6 +305,7 @@ end;
 function StatusText(Status: Integer): string;
 begin
   case Status of
+    101: Result := 'Switching Protocols';
     200: Result := 'OK';
     201: Result := 'Created';
     202: Result := 'Accepted';
@@ -246,6 +334,7 @@ begin
     418: Result := 'I''m a teapot';
     419: Result := 'Page Expired';
     422: Result := 'Unprocessable Content';
+    426: Result := 'Upgrade Required';
     429: Result := 'Too Many Requests';
     431: Result := 'Request Header Fields Too Large';
     500: Result := 'Internal Server Error';
@@ -378,8 +467,114 @@ begin
   inherited Destroy;
 end;
 
+function TServerReply.BeginStream: Boolean;
+begin
+  FBegun := True;
+  Result := True;
+end;
+
+function TServerReply.Write(const Text: string): Boolean;
+begin
+  Body := Body + Text;
+  Result := True;
+end;
+
+function TServerReply.IsOpen: Boolean;
+begin
+  Result := True;
+end;
+
+type
+  { The reply for a browser }
+  TLiveReply = class(TServerReply)
+  private
+    FServer: TWebServer;
+    FJob: TServerJob;
+  public
+    function BeginStream: Boolean; override;
+    function Write(const Text: string): Boolean; override;
+    function IsOpen: Boolean; override;
+  end;
+
+function TLiveReply.BeginStream: Boolean;
+begin
+  if FBegun then Exit(True);
+  EnterCriticalSection(FServer.FLock);
+  try
+    if FServer.FStop or (FServer.FStreams >= FServer.FStreamLimit) then Exit(False);
+    Inc(FServer.FStreams);
+    { This thread is busy for long, so another one takes its place. It ends itself after this
+      answer. }
+    FServer.FWorkers.Add(TServerWorker.Create(FServer));
+    FBegun := True;
+    FServer.FStreamed.Add(FJob);
+  finally
+    LeaveCriticalSection(FServer.FLock);
+  end;
+  FServer.Ring;
+  Result := True;
+end;
+
+function TLiveReply.IsOpen: Boolean;
+begin
+  Result := not FJob.Gone and not FServer.FStop;
+end;
+
+function TLiveReply.Write(const Text: string): Boolean;
+var
+  Full: Boolean;
+begin
+  if Text = '' then Exit(IsOpen);
+  repeat
+    if not IsOpen then Exit(False);
+    EnterCriticalSection(FServer.FLock);
+    try
+      Full := Length(FJob.Pieces) >= PiecesLimit;
+      if not Full then
+      begin
+        if FJob.Pieces = '' then
+          FServer.FStreamed.Add(FJob);
+        FJob.Pieces := FJob.Pieces + Text;
+      end;
+    finally
+      LeaveCriticalSection(FServer.FLock);
+    end;
+    if Full then
+      RTLEventWaitFor(FJob.Taken, 1000);
+  until not Full;
+  FServer.Ring;
+  Result := True;
+end;
+
+constructor TServerJob.Create;
+begin
+  inherited Create;
+  Taken := RTLEventCreate;
+end;
+
+{ TServerSocket }
+
+procedure TServerSocket.Send(const Text: string);
+begin
+  TClient(FClient).SendFrame(1, Text);
+end;
+
+procedure TServerSocket.Close(Code: Integer; const Reason: string);
+begin
+  TClient(FClient).CloseSocket(Code, Reason);
+end;
+
+procedure TSocketHandler.Opened(Socket: TServerSocket);
+begin
+end;
+
+procedure TSocketHandler.Closed(Socket: TServerSocket);
+begin
+end;
+
 destructor TServerJob.Destroy;
 begin
+  RTLEventDestroy(Taken);
   Request.Free;
   Reply.Free;
   inherited Destroy;
@@ -463,7 +658,14 @@ end;
 destructor TClient.Destroy;
 begin
   if FJob <> nil then
+  begin
     FJob.Client := nil;
+    FJob.Gone := True;
+    RTLEventSetEvent(FJob.Taken);
+  end;
+  if FSocket <> nil then
+    FHandler.Closed(FSocket);
+  FSocket.Free;
   FRequest.Free;
   FFile.Free;
   inherited Destroy;
@@ -493,6 +695,7 @@ begin
     Count := Get(FInput[FUsed + 1], ChunkSize);
     if Count <= 0 then Exit;
     FSeen := GetTickCount64;
+    FHeard := FSeen;
     if FState = csClosing then Continue;
     if (FState = csHead) and (FUsed = 0) then
       FBegun := FSeen;
@@ -561,6 +764,7 @@ begin
             Inc(FAt, 2);
             FState := csChunkHead;
           end;
+        csSocket: ReadFrame;
         csTrailer:
           if TakeLine(Line) then
           begin
@@ -628,7 +832,8 @@ begin
       raise ERefuse.Create(400);
   FRequest.Method := Parts[0];
   FRequest.Target := Parts[1];
-  FKeep := Parts[2] = 'HTTP/1.1';
+  FNewer := Parts[2] = 'HTTP/1.1';
+  FKeep := FNewer;
   { A proxy may send the whole address. }
   if SameText(Copy(Parts[1], 1, 7), 'http://') then
   begin
@@ -756,7 +961,9 @@ begin
   FJob := TServerJob.Create;
   FJob.Client := Self;
   FJob.Request := FRequest;
-  FJob.Reply := TServerReply.Create;
+  FJob.Reply := TLiveReply.Create;
+  TLiveReply(FJob.Reply).FServer := FServer;
+  TLiveReply(FJob.Reply).FJob := FJob;
   FRequest := nil;
   FServer.Queue(FJob);
 end;
@@ -778,10 +985,29 @@ begin
   end;
 end;
 
+{ More has the lines that say how long the body is. }
+function TClient.HeadOf(Reply: TServerReply; const More: string): string;
+var
+  I: Integer;
+begin
+  Result := 'HTTP/1.1 ' + IntToStr(Reply.Status) + ' ' + StatusText(Reply.Status) + #13#10 +
+    'Date: ' + HttpDate(Now) + #13#10;
+  for I := 0 to Reply.Headers.Count - 1 do
+    Result := Result + Reply.Headers.Names[I] + ': ' + Reply.Headers.ValueAt[I] + #13#10;
+  if FServer.FStop then
+    FKeep := False;
+  Result := Result + More;
+  if FHandler <> nil then
+    Result := Result + 'Connection: Upgrade'#13#10#13#10
+  else if FKeep then
+    Result := Result + 'Connection: keep-alive'#13#10#13#10
+  else
+    Result := Result + 'Connection: close'#13#10#13#10;
+end;
+
 procedure TClient.Answer(Reply: TServerReply; const Method: string);
 var
-  Head: string;
-  I: Integer;
+  Head, More: string;
   Size: Int64;
   NoBody: Boolean;
 begin
@@ -802,19 +1028,13 @@ begin
         Exit;
       end;
     end;
-  Head := 'HTTP/1.1 ' + IntToStr(Reply.Status) + ' ' + StatusText(Reply.Status) + #13#10 +
-    'Date: ' + HttpDate(Now) + #13#10;
-  for I := 0 to Reply.Headers.Count - 1 do
-    Head := Head + Reply.Headers.Names[I] + ': ' + Reply.Headers.ValueAt[I] + #13#10;
-  NoBody := (Reply.Status = 204) or (Reply.Status = 304);
+  NoBody := (Reply.Status = 204) or (Reply.Status = 304) or (Reply.Status = 101);
+  if Reply.Status = 101 then
+    FHandler := Reply.Upgrade;
+  More := '';
   if not NoBody then
-    Head := Head + 'Content-Length: ' + IntToStr(Size) + #13#10;
-  if FServer.FStop then
-    FKeep := False;
-  if FKeep then
-    Head := Head + 'Connection: keep-alive'#13#10#13#10
-  else
-    Head := Head + 'Connection: close'#13#10#13#10;
+    More := 'Content-Length: ' + IntToStr(Size) + #13#10;
+  Head := HeadOf(Reply, More);
   if NoBody or (Method = 'HEAD') then
     FreeAndNil(FFile)
   else if FFile = nil then
@@ -827,11 +1047,227 @@ begin
   SendMore;
 end;
 
+{ The worker has written something, and FJob is still at work. The first time, the head goes in
+  front of it. }
+procedure TClient.TakePieces;
+var
+  More: string;
+begin
+  if FState = csBusy then
+  begin
+    FState := csSending;
+    FStreaming := True;
+    FBroken := False;
+    FRest := '';
+    FSkipBody := FJob.Request.Method = 'HEAD';
+    More := '';
+    { An older browser reads until the connection ends. }
+    if FNewer then
+      More := 'Transfer-Encoding: chunked'#13#10
+    else
+      FKeep := False;
+    FOutput := HeadOf(FJob.Reply, More);
+    FSent := 0;
+  end;
+  SendMore;
+end;
+
+{ The job is over, and will be freed. }
+procedure TClient.EndStream(Job: TServerJob);
+begin
+  FRest := Job.Pieces;
+  { Without its last chunk, the browser knows that the answer is not complete. }
+  FBroken := Job.Reply.Broken;
+  if FBroken then
+    FKeep := False;
+  SendMore;
+end;
+
+{ The next part of a stream for FOutput. False when there is nothing to send now }
+function NextPart(Client: TClient): Boolean;
+var
+  Text: string;
+begin
+  with Client do
+  begin
+    if FJob <> nil then
+    begin
+      EnterCriticalSection(FServer.FLock);
+      try
+        Text := FJob.Pieces;
+        FJob.Pieces := '';
+      finally
+        LeaveCriticalSection(FServer.FLock);
+      end;
+      if Text = '' then Exit(False);
+      RTLEventSetEvent(FJob.Taken);
+    end
+    else
+    begin
+      Text := FRest;
+      FRest := '';
+      if Text = '' then
+      begin
+        FStreaming := False;
+        if FNewer and not FBroken and not FSkipBody then
+          FOutput := '0'#13#10#13#10;
+        Exit(True);
+      end;
+    end;
+    if FSkipBody then
+      Exit(FJob = nil);
+    if FNewer then
+      FOutput := LowerCase(IntToHex(Length(Text), 1)) + #13#10 + Text + #13#10
+    else
+      FOutput := Text;
+    Result := True;
+  end;
+end;
+
+{ Websockets, as in RFC 6455 }
+
+procedure TClient.OpenSocket;
+begin
+  FState := csSocket;
+  FHeard := GetTickCount64;
+  FAsked := FHeard;
+  FMessage := '';
+  FInMessage := False;
+  FEnding := False;
+  FSocket := TServerSocket.Create;
+  FSocket.FClient := Self;
+  SetPaused(False);
+  FHandler.Opened(FSocket);
+  { It may have sent something already. }
+  Advance;
+end;
+
+procedure TClient.SendFrame(Kind: Byte; const Text: string);
+var
+  Head: string;
+  I: Integer;
+begin
+  if (FState <> csSocket) or FEnding or FDrop then Exit;
+  Head := Chr($80 or Kind);
+  if Length(Text) < 126 then
+    Head := Head + Chr(Length(Text))
+  else if Length(Text) < 65536 then
+    Head := Head + #126 + Chr(Length(Text) shr 8) + Chr(Length(Text) and 255)
+  else
+  begin
+    Head := Head + #127;
+    for I := 7 downto 0 do
+      Head := Head + Chr((Int64(Length(Text)) shr (I * 8)) and 255);
+  end;
+  { One that does not read must not take the memory of the server. It is closed later, because
+    somebody may just go through a list of sockets. }
+  if Length(FOutput) - FSent + Length(Text) > SocketOutputLimit then
+  begin
+    FDrop := True;
+    Exit;
+  end;
+  if FSent > 0 then
+    Delete(FOutput, 1, FSent);
+  FSent := 0;
+  FOutput := FOutput + Head + Text;
+  SendMore;
+end;
+
+procedure TClient.CloseSocket(Code: Integer; const Reason: string);
+begin
+  if (FState <> csSocket) or FEnding then Exit;
+  SendFrame(8, Chr(Code shr 8) + Chr(Code and 255) + Copy(Reason, 1, 120));
+  FEnding := True;
+  SendMore;
+end;
+
+{ One frame, when all of it has come }
+procedure TClient.ReadFrame;
+var
+  First, Kind: Byte;
+  Size: Int64;
+  Head, I: Integer;
+  Text: string;
+begin
+  if FEnding or FDrop then
+  begin
+    FAt := FUsed;
+    Exit;
+  end;
+  if FUsed - FAt < 2 then Exit;
+  First := Ord(FInput[FAt + 1]);
+  Kind := First and 15;
+  Size := Ord(FInput[FAt + 2]) and 127;
+  { A browser has to mask what it sends, and nobody has agreed on extensions. Frames for the
+    connection itself are short, and in one piece. }
+  if (Ord(FInput[FAt + 2]) and 128 = 0) or (First and $70 <> 0) or
+    (Kind >= 8) and ((Size > 125) or (First and 128 = 0)) then
+  begin
+    CloseSocket(1002, '');
+    Exit;
+  end;
+  Head := 2;
+  if Size = 126 then
+    Head := 4
+  else if Size = 127 then
+    Head := 10;
+  if FUsed - FAt < Head + 4 then Exit;
+  if Head > 2 then
+  begin
+    Size := 0;
+    for I := 3 to Head do
+    begin
+      if Size > SocketLimit then Break;
+      Size := Size * 256 + Ord(FInput[FAt + I]);
+    end;
+  end;
+  if Size + Length(FMessage) > SocketLimit then
+  begin
+    CloseSocket(1009, 'The message is too long.');
+    Exit;
+  end;
+  if FUsed - FAt < Head + 4 + Size then Exit;
+  Text := Copy(FInput, FAt + Head + 5, Size);
+  for I := 1 to Size do
+    Text[I] := Chr(Ord(Text[I]) xor Ord(FInput[FAt + Head + 1 + (I - 1) and 3]));
+  Inc(FAt, Head + 4 + Size);
+  case Kind of
+    0, 1:
+      begin
+        { A new message must not begin in another one, and the rest of one needs a beginning. }
+        if (Kind = 0) <> FInMessage then
+        begin
+          CloseSocket(1002, '');
+          Exit;
+        end;
+        FMessage := FMessage + Text;
+        FInMessage := First and 128 = 0;
+        if FInMessage then Exit;
+        Text := FMessage;
+        FMessage := '';
+        if IsUtf8(Text) then
+          FHandler.Received(FSocket, Text)
+        else
+          CloseSocket(1007, '');
+      end;
+    2: CloseSocket(1003, 'Only text.');
+    8:
+      if Size >= 2 then
+        CloseSocket(Ord(Text[1]) * 256 + Ord(Text[2]), '')
+      else
+        CloseSocket(1000, '');
+    9: SendFrame(10, Text);
+    10: ;
+  else
+    CloseSocket(1002, '');
+  end;
+end;
+
 procedure TClient.SendMore;
 var
   Count: Integer;
 begin
-  if FState <> csSending then Exit;
+  if not (FState in [csSending, csSocket]) then Exit;
   repeat
     while FSent < Length(FOutput) do
     begin
@@ -856,10 +1292,17 @@ begin
       end;
       SetLength(FOutput, Count);
       Dec(FFileLeft, Count);
-    end;
-  until FOutput = '';
+    end
+    else if FStreaming and not NextPart(Self) then Exit;
+  until (FOutput = '') and not FStreaming;
   FreeAndNil(FFile);
-  if not FKeep then
+  if (FState = csSending) and (FHandler <> nil) then
+  begin
+    OpenSocket;
+    Exit;
+  end;
+  if (FState = csSocket) and not FEnding then Exit;
+  if (FState = csSocket) or not FKeep then
   begin
     { What still comes is thrown away until the browser closes. Closing at once
       could take the answer away from it. Disconnect(False) of lNet would do the
@@ -896,6 +1339,7 @@ end;
 procedure TServerWorker.Execute;
 var
   Job: TServerJob;
+  Streamed: Boolean;
 begin
   repeat
     Job := FServer.TakeJob;
@@ -907,8 +1351,13 @@ begin
       Job.Reply.Status := 500;
       Job.Reply.Body := '';
     end;
+    { Before FinishJob, which gives the job away. The server waits for all jobs, and then for the
+      threads in its lists. }
+    Streamed := Job.Reply.Begun;
+    if Streamed then
+      FServer.Retire(Self);
     FServer.FinishJob(Job);
-  until False;
+  until Streamed;
   if Assigned(FServer.FOnThreadEnd) then
     FServer.FOnThreadEnd;
 end;
@@ -927,6 +1376,10 @@ begin
   FWork := RTLEventCreate;
   FWaiting := TList.Create;
   FDone := TList.Create;
+  FStreamed := TList.Create;
+  FWorkers := TList.Create;
+  FRetired := TList.Create;
+  FStreamLimit := 200;
   if fpSocketPair(AF_UNIX, SOCK_STREAM, 0, @Pair[0]) <> 0 then
     raise EServer.Create('The server could not make a pair of sockets.');
   FBellIn := Pair[0];
@@ -963,6 +1416,9 @@ begin
     for I := 0 to FDone.Count - 1 do
       TObject(FDone[I]).Free;
   FDone.Free;
+  FStreamed.Free;
+  FWorkers.Free;
+  FRetired.Free;
   if FBellIn > 0 then
     fpClose(FBellIn);
   if FBellOut > 0 then
@@ -991,30 +1447,80 @@ begin
   FBell.OnRead := BellRings;
   FTcp.Eventer.AddHandle(FBell);
   FTcp.Timeout := 1000;
-  SetLength(FWorkers, Max(FWorkerCount, 1));
-  for I := 0 to High(FWorkers) do
-    FWorkers[I] := TServerWorker.Create(Self);
+  for I := 1 to Max(FWorkerCount, 1) do
+    FWorkers.Add(TServerWorker.Create(Self));
   while not FStop do
   begin
     FTcp.CallAction;
     CloseIdle;
+    FreeRetired;
   end;
   { Requests that have begun get their answers. }
   Until_ := GetTickCount64 + 10000;
   while (FBusy > 0) and (GetTickCount64 < Until_) do
     FTcp.CallAction;
-  for I := 0 to High(FWorkers) do
-    RTLEventSetEvent(FWork);
+  RTLEventSetEvent(FWork);
   { A worker that still works after ten seconds ends with the program. }
   if FBusy = 0 then
   begin
-    for I := 0 to High(FWorkers) do
+    for I := 0 to FWorkers.Count - 1 do
     begin
-      FWorkers[I].WaitFor;
-      FWorkers[I].Free;
+      TServerWorker(FWorkers[I]).WaitFor;
+      TServerWorker(FWorkers[I]).Free;
     end;
-    FWorkers := nil;
+    FWorkers.Clear;
+    for I := 0 to FRetired.Count - 1 do
+    begin
+      TServerWorker(FRetired[I]).WaitFor;
+      TServerWorker(FRetired[I]).Free;
+    end;
+    FRetired.Clear;
   end;
+end;
+
+{ Called by the worker itself after a stream }
+procedure TWebServer.Retire(Worker: TServerWorker);
+begin
+  EnterCriticalSection(FLock);
+  try
+    Dec(FStreams);
+    FWorkers.Remove(Worker);
+    FRetired.Add(Worker);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TWebServer.FreeRetired;
+var
+  I: Integer;
+  Worker: TServerWorker;
+begin
+  EnterCriticalSection(FLock);
+  try
+    for I := FRetired.Count - 1 downto 0 do
+    begin
+      Worker := TServerWorker(FRetired[I]);
+      if not Worker.Finished then Continue;
+      FRetired.Delete(I);
+      Worker.Free;
+    end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TWebServer.Post(Call: TLoopCall; const Text: string);
+begin
+  EnterCriticalSection(FLock);
+  try
+    SetLength(FCalls, Length(FCalls) + 1);
+    FCalls[High(FCalls)].Call := Call;
+    FCalls[High(FCalls)].Text := Text;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  Ring;
 end;
 
 procedure TWebServer.Stop;
@@ -1084,7 +1590,11 @@ end;
 procedure TWebServer.BellRings(Handle: TLHandle);
 var
   Waste: array[0..255] of Byte;
-  Jobs: array of TServerJob;
+  Jobs, Streams: array of TServerJob;
+  Calls: array of record
+    Call: TLoopCall;
+    Text: string;
+  end;
   I: Integer;
   Client: TClient;
 begin
@@ -1096,9 +1606,26 @@ begin
     for I := 0 to High(Jobs) do
       Jobs[I] := TServerJob(FDone[I]);
     FDone.Clear;
+    { A job is in here before it is in FDone, and it is freed below. }
+    SetLength(Streams, FStreamed.Count);
+    for I := 0 to High(Streams) do
+      Streams[I] := TServerJob(FStreamed[I]);
+    FStreamed.Clear;
+    SetLength(Calls, Length(FCalls));
+    for I := 0 to High(Calls) do
+    begin
+      Calls[I].Call := FCalls[I].Call;
+      Calls[I].Text := FCalls[I].Text;
+    end;
+    FCalls := nil;
   finally
     LeaveCriticalSection(FLock);
   end;
+  for I := 0 to High(Streams) do
+    if Streams[I].Client <> nil then
+      TClient(Streams[I].Client).TakePieces;
+  for I := 0 to High(Calls) do
+    Calls[I].Call(Calls[I].Text);
   for I := 0 to High(Jobs) do
   begin
     Dec(FBusy);
@@ -1107,7 +1634,10 @@ begin
     begin
       Client.FJob := nil;
       try
-        Client.Answer(Jobs[I].Reply, Jobs[I].Request.Method);
+        if Jobs[I].Reply.Begun then
+          Client.EndStream(Jobs[I])
+        else
+          Client.Answer(Jobs[I].Reply, Jobs[I].Request.Method);
       except
         Client.Disconnect(True);
         Client.Free;
@@ -1169,11 +1699,24 @@ begin
     case Client.FState of
       csBusy: Late := False;
       csClosing: Late := Time > Client.FSeen + 5000;
+      csSocket:
+        begin
+          Late := Client.FDrop or (Time > Client.FHeard + SilentTime) or
+            Client.FEnding and (Time > Client.FSeen + 5000);
+          if not Late and (Time > Client.FHeard + PingTime) and
+            (Time > Client.FAsked + PingTime) then
+          begin
+            Client.FAsked := Time;
+            Client.SendFrame(9, '');
+          end;
+        end;
       { Waiting for the next request is no reason to hurry. }
       csHead: Late := (Time > Client.FSeen + IdleTime) or (Client.FUsed > Client.FAt) and
         (Time > Client.FBegun + HeadTime);
     else
-      Late := Time > Client.FSeen + IdleTime;
+      { A stream may have nothing to say for a while. }
+      Late := (Time > Client.FSeen + IdleTime) and
+        not (Client.FStreaming and (Client.FSent >= Length(Client.FOutput)));
     end;
     if Late then
     begin

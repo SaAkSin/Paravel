@@ -35,10 +35,14 @@ type
       const Cookies: string = ''; const Headers: string = ''): TServerReply;
     { Handle does not write a line for each request. }
     property Quiet: Boolean read FQuiet write FQuiet;
+    { The server of this program, or nil in another command }
+    property Server: TWebServer read FServer write FServer;
     function IsProduction: Boolean;
     function IsDebug: Boolean;
   end;
 
+{ The whole way of a request, for a TWebServer }
+procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 { Called when the program starts, so that errors in it can be shown }
 procedure RegisterRoutes(Routes: TProcedure); overload;
 { First: before those of the program, which may have one for every address }
@@ -51,6 +55,8 @@ function Option(const Args: TStringArray; const Name, Default: string): string;
 function HasOption(const Args: TStringArray; const Name: string): Boolean;
 { Writes a line for whoever has called the command }
 procedure Say(const Text: string);
+{ Writes a line of the file .env, in the place of an older one with this name }
+procedure WriteEnv(const Name, Value: string);
 { Finds the directory of the project: the one with resources/views or .env }
 procedure FindBase;
 { The same as Logger.Write of Paravel.Logging }
@@ -66,7 +72,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
   Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
-  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging;
+  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging, Paravel.Maintenance;
 
 type
   TNamedCommand = record
@@ -76,7 +82,7 @@ type
 
 const
   { With the most important ones first }
-  OwnCommands: array[0..11, 0..1] of string = (
+  OwnCommands: array[0..13, 0..1] of string = (
     ('serve', 'Start the web server: --host=127.0.0.1 --port=8000'),
     ('migrate', 'Run the migrations that have not run: --seed'),
     ('migrate:rollback', 'Undo the last migrations: --step=1'),
@@ -86,6 +92,9 @@ const
     ('route:list', 'Show all routes'),
     ('key:generate', 'Write a new APP_KEY into .env: --show --force'),
     ('storage:link', 'Make public/storage lead to storage/app/public'),
+    ('down', 'Show a page for maintenance: --secret= --with-secret --retry=60 --refresh=15 ' +
+      '--status=503 --except=api/*'),
+    ('up', 'End the maintenance'),
     ('session:clear', 'Delete all sessions'),
     ('vite:install', 'Add the files that Vite needs for CSS and JavaScript'),
     ('list', 'Show the commands'));
@@ -385,6 +394,33 @@ begin
     Result.WithHeader('Cache-Control', 'no-cache');
 end;
 
+{ nil unless the program is down for this request }
+function MaintenancePage(Request: TRequest): TResponse;
+var
+  Options: TData;
+  Status: Integer;
+begin
+  Result := nil;
+  if not Maintenance.IsDown then Exit;
+  Options := Maintenance.State;
+  if Options.IsNull or Maintenance.LetsIn(Request, Options, Result) or (Result <> nil) then Exit;
+  Status := 503;
+  if Options.Has('status') then
+    Status := Options['status'].AsInteger;
+  if Request.WantsJson then
+    Result := ErrorJson(Status, StatusText(Status))
+  else
+  begin
+    { The page needs no session, which may be in a database that is not there. }
+    Request.Stateless := True;
+    Result := PlainPage(Status, StatusText(Status));
+  end;
+  if Options.Has('retry') then
+    Result.WithHeader('Retry-After', Options['retry'].AsString);
+  if Options.Has('refresh') then
+    Result.WithHeader('Refresh', Options['refresh'].AsString);
+end;
+
 procedure AddCookie(Request: TRequest; Response: TResponse);
 begin
   Request.Session.Save;
@@ -403,6 +439,30 @@ begin
 end;
 
 { One request, from the bytes to the bytes }
+{ Everything around it is as in the request itself, also the connection to the database. An
+  error can no longer become a page, because the head has been sent. }
+procedure RunStream(Request: TRequest; Response: TResponse; Reply: TServerReply);
+begin
+  if not Reply.BeginStream then
+  begin
+    { Too many of them }
+    Response := PlainPage(503, StatusText(503));
+    Response.WithHeader('Retry-After', '5');
+    Response.SendTo(Reply);
+    Exit;
+  end;
+  if Request.IsMethod('HEAD') then Exit;
+  try
+    Response.RunStream(Reply);
+  except
+    on E: Exception do
+    begin
+      ErrorResponse(E, Request);
+      Reply.Broken := True;
+    end;
+  end;
+end;
+
 procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 var
   Scope: TScope;
@@ -414,6 +474,7 @@ begin
   Start := GetTickCount64;
   Static := False;
   Statements := nil;
+  SetCurrentReply(Reply);
   Scope := TScope.Create;
   try
     Request := nil;
@@ -426,6 +487,8 @@ begin
         Static := Response <> nil;
         if Response = nil then
           Response := CorsPreflight(Request);
+        if Response = nil then
+          Response := MaintenancePage(Request);
         if Response = nil then
           Response := Dispatch(Request);
         { Views read from the database as well. }
@@ -443,15 +506,28 @@ begin
       begin
         Request.SendQueuedCookies(Response);
         if Request.HasSession then
+        begin
+          { The session has to stay, whatever the program has left open. }
+          DB.RollbackAll;
           AddCookie(Request, Response);
+        end;
         AddCorsHeaders(Request, Response);
       end;
-      Response.SendTo(Reply);
+      if Reply.Begun then
+        { A component of Livewire has streamed something already. }
+        Reply.Write(Response.Content)
+      else
+      begin
+        Response.SendTo(Reply);
+        if Response.IsStream then
+          RunStream(Request, Response, Reply);
+      end;
     except
       { An error while an error was shown, such as a full disk }
       on E: Exception do
       begin
         Say('  ' + E.ClassName + ': ' + E.Message);
+        Reply.Broken := True;
         Reply.Status := 500;
         Reply.FileName := '';
         Reply.Headers['Content-Type'] := 'text/plain; charset=utf-8';
@@ -469,6 +545,7 @@ begin
     Logger.ClearShared;
     Lang.SetLocale('');
     SetCurrentRequest(nil);
+    SetCurrentReply(nil);
     Statements := nil;
     Scope.Free;
   end;
@@ -615,27 +692,83 @@ begin
 end;
 
 procedure SessionClear;
-var
-  Search: TSearchRec;
-  Dir: string;
-  Count: Integer;
 begin
-  Dir := BasePath('storage/sessions/');
-  Count := 0;
-  if FindFirst(Dir + '*.json', 0, Search) = 0 then
-    repeat
-      if DeleteFile(Dir + Search.Name) then
-        Inc(Count);
-    until FindNext(Search) <> 0;
-  FindClose(Search);
-  Say(Format('%d sessions deleted.', [Count]));
+  Say(Format('%d sessions deleted.', [TSession.DeleteAll]));
+end;
+
+procedure GoDown(const Args: TStringArray);
+var
+  Options, Except_: TData;
+  Name, Value: string;
+  Number: Integer;
+begin
+  Options := TData.Map;
+  for Name in ['retry', 'refresh', 'status'] do
+  begin
+    Value := Option(Args, Name, '');
+    if Value = '' then Continue;
+    if not TryStrToInt(Value, Number) or (Number < 1) then
+      raise EParavel.CreateFmt('--%s needs a number.', [Name]);
+    Options[Name] := Number;
+  end;
+  if Options.Has('status') and ((Options['status'].AsInteger < 200) or
+    (Options['status'].AsInteger > 599)) then
+    raise EParavel.Create('--status is the status of the answer, such as 503.');
+  Options['secret'] := Option(Args, 'secret', '');
+  if HasOption(Args, 'with-secret') then
+    Options['secret'] := RandomToken(16);
+  Except_ := TData.List;
+  for Value in SplitText(Option(Args, 'except', ''), ',') do
+    if Trim(Value) <> '' then
+      { As in Request.Matches, without the slash in front }
+      Except_.Add(IfThen(StartsWith('/', Trim(Value)), Copy(Trim(Value), 2, MaxInt), Trim(Value)));
+  Options['except'] := Except_;
+  Maintenance.Down(Options);
+  Say('The program is down for maintenance. The command up ends it.');
+  if Options['secret'].AsString <> '' then
+    Say('This address lets you in: ' + ExcludeTrailingPathDelimiter(Env('APP_URL',
+      'http://localhost')) + '/' + UrlEncode(Options['secret'].AsString));
+end;
+
+procedure GoUp;
+begin
+  if Maintenance.Up then
+    Say('The program is up again.')
+  else
+    Say('The program was not down.');
+end;
+
+procedure WriteEnv(const Name, Value: string);
+var
+  FileName, Text: string;
+  Lines: TStringList;
+  I, At: Integer;
+begin
+  FileName := BasePath('.env');
+  Text := '';
+  if FileExists(FileName) then
+    Text := ReadFileText(FileName);
+  Lines := TStringList.Create;
+  try
+    Lines.LineBreak := #10;
+    Lines.Text := Text;
+    At := -1;
+    for I := 0 to Lines.Count - 1 do
+      if StartsWith(Name + '=', Trim(Lines[I])) then
+        At := I;
+    if At < 0 then
+      Lines.Add(Name + '=' + Value)
+    else
+      Lines[At] := Name + '=' + Value;
+    WriteFileText(FileName, Lines.Text);
+  finally
+    Lines.Free;
+  end;
 end;
 
 procedure KeyGenerate(const Args: TStringArray);
 var
-  Key, Name, Text: string;
-  Lines: TStringList;
-  I, At: Integer;
+  Key: string;
 begin
   Key := Crypt.NewKey;
   if HasOption(Args, 'show') then
@@ -647,26 +780,7 @@ begin
   if (Env('APP_KEY') <> '') and not HasOption(Args, 'force') then
     raise EParavel.Create('.env has an APP_KEY already. What was encrypted with it cannot be ' +
       'read with another one. Add --force to replace it anyway.');
-  Name := BasePath('.env');
-  Text := '';
-  if FileExists(Name) then
-    Text := ReadFileText(Name);
-  Lines := TStringList.Create;
-  try
-    Lines.LineBreak := #10;
-    Lines.Text := Text;
-    At := -1;
-    for I := 0 to Lines.Count - 1 do
-      if StartsWith('APP_KEY=', Trim(Lines[I])) then
-        At := I;
-    if At < 0 then
-      Lines.Add('APP_KEY=' + Key)
-    else
-      Lines[At] := 'APP_KEY=' + Key;
-    WriteFileText(Name, Lines.Text);
-  finally
-    Lines.Free;
-  end;
+  WriteEnv('APP_KEY', Key);
   Say('APP_KEY is in .env now.');
 end;
 
@@ -724,6 +838,7 @@ begin
   try
     FServer.WorkerCount := EnsureRange(Env('SERVER_WORKERS', 8), 1, 256);
     FServer.BodyLimit := Int64(EnsureRange(Env('SERVER_BODY_LIMIT', 32), 1, 1024)) * 1024 * 1024;
+    FServer.StreamLimit := EnsureRange(Env('SERVER_STREAMS', 200), 1, 10000);
     FServer.OnThreadEnd := CloseDatabase;
     for I := 1 to Tries do
       try
@@ -814,6 +929,10 @@ begin
     KeyGenerate(Args)
   else if Name = 'storage:link' then
     StorageLink
+  else if Name = 'down' then
+    GoDown(Args)
+  else if Name = 'up' then
+    GoUp
   else if Name = 'session:clear' then
     SessionClear
   else if Name = 'vite:install' then

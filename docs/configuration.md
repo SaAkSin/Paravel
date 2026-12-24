@@ -18,7 +18,9 @@
 | `SERVER_HOST` | `127.0.0.1` | 받을 주소. `0.0.0.0`은 모든 주소 |
 | `SERVER_PORT` | `8000` | 포트 |
 | `SERVER_WORKERS` | `8` | 동시에 답하는 스레드 수 |
+| `SERVER_STREAMS` | `200` | 한꺼번에 열어 둘 [스트림](realtime.md)의 수 |
 | `SERVER_BODY_LIMIT` | `32` | 요청 본문의 최대 크기(MB) |
+| `SESSION_DRIVER` | `file` | `database`는 데이터베이스에 둡니다. [여러 서버](#서버가-여러-대일-때)에 필요합니다 |
 | `SESSION_LIFETIME` | `120` | 세션을 두는 시간(분) |
 | `SESSION_COOKIE` | `paravel_session` | 세션 쿠키의 이름 |
 | `CSRF_ORIGIN_ONLY`, `CSRF_ALLOW_SAME_SITE` | `false`, `false` | 토큰 대신 브라우저가 알려 주는 출처만 보기, 같은 사이트의 다른 하위 도메인도 허락하기 |
@@ -32,13 +34,14 @@
 | `AUTH_PASSWORD_RESET_EXPIRE`, `AUTH_VERIFICATION_EXPIRE` | `60`, `60` | 메일의 링크를 쓸 수 있는 시간(분) |
 | `API_TOKEN_EXPIRATION`, `API_TOKEN_PREFIX` | 끝없이, 없음 | [토큰](api.md#토큰)의 시간(분)과 첫머리 |
 | `CACHE_STORE`, `CACHE_PATH` | `file`, `storage/cache` | [캐시](cache.md) |
+| `THROTTLE_STORE` | `CACHE_STORE`가 `database`이면 그것, 아니면 `memory` | `throttle`이 횟수를 적는 캐시 |
 | `QUEUE_CONNECTION` | `sync` | [큐](queue.md). `database`는 `queue:work`가 실행 |
 | `DB_QUEUE_RETRY_AFTER` | `90` | 끝나지 않은 일을 다른 프로그램이 가져가는 시간(초). `Timeout`보다 길어야 합니다 |
 | `FILESYSTEM_DISK` | `local` | [파일 저장소](storage.md) |
 | `LOG_CHANNEL` | `single` | `single`, `daily`, `stderr`, `null`. 쉼표로 이을 수 있음 |
 | `LOG_LEVEL`, `LOG_DAILY_DAYS` | `debug`, `14` | 적을 가장 낮은 단계, `daily`가 두는 날 수 |
 
-메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에 있습니다.
+메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에, `BROADCAST_`로 시작하는 이름은 [실시간 방송](realtime.md#설정)에, `SLACK_`은 [알림](notifications.md#길)에, `AI_`는 [AI](ai.md#설정)에 있습니다.
 
 환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, libcurl의 라이브러리 파일입니다.
 
@@ -68,6 +71,7 @@
 | `db:seed` | 시더 실행 |
 | `route:list --json` | 모든 라우트 |
 | `key:generate --show` | `.env`에 새 `APP_KEY` 쓰기. `--show`는 보여 주기만 |
+| `down --secret=비밀 --retry=60`, `up` | [점검 모드](#점검-모드) 시작과 끝 |
 | `storage:link` | `public/storage`를 `storage/app/public`으로 연결 |
 | `session:clear` | 모든 세션 지우기 |
 | `vite:install` | [Vite](assets.md)에 필요한 파일 만들기 |
@@ -79,10 +83,12 @@
 | --- | --- |
 | `queue:work --queue=default --tries=1 --timeout=60` | [큐](queue.md)의 일을 계속 하기 |
 | `queue:failed`, `queue:retry`, `queue:forget` | 실패한 일 보기, 다시 하기, 지우기 |
+| `queue:prune-batches --hours=24` | 끝난 지 오래된 배치 지우기 |
 | `queue:clear`, `queue:restart` | 기다리는 일 지우기, 일하는 프로그램 끝내기 |
 | `schedule:run`, `schedule:work`, `schedule:list` | 정해진 시간의 일 |
 | `cache:clear`, `cache:prune` | 캐시를 모두, 또는 지난 것만 지우기 |
 | `tokens:prune --hours=24` | 지난 토큰 지우기 |
+| `broadcast:key` | `.env`에 [실시간 방송](realtime.md#실시간-방송)의 키 쓰기 |
 
 `APP_ENV`가 `production`이면 데이터베이스를 바꾸는 명령에 `--force`를 붙여야 합니다. `migrate:fresh`는 자료를 모두 지웁니다.
 
@@ -100,6 +106,19 @@
 
 큐를 쓰면 `queue:work`도 서비스로 등록하고, 스케줄을 쓰면 cron에 `schedule:run`을 적습니다([큐, 이벤트, 스케줄](queue.md)).
 
+### 점검 모드
+
+`down`을 실행하면 `up`을 실행할 때까지 모든 요청에 503으로 답합니다. `--secret=비밀`을 붙이면 `/비밀`을 연 브라우저만 평소처럼 씁니다. `--with-secret`은 비밀을 만들어 보여 줍니다. `--except=api/*`는 그 주소를 그대로 둡니다. 페이지는 `resources/views/errors/503.blade.html`로 바꿉니다.
+
+그동안 `queue:work`는 기다리고 스케줄은 쉽니다. 그래도 해야 하는 일은 `queue:work --force`와 `EvenInMaintenanceMode`로 합니다. 서버마다 따로 실행해야 합니다.
+
+### 서버가 여러 대일 때
+
+- `CACHE_STORE=database`를 적고 마이그레이션에서 `Cache.CreateTables`를 부릅니다. `throttle`도 함께 셉니다.
+- `SESSION_DRIVER=database`를 적고 `TSession.CreateTable`을 부릅니다.
+- 모든 서버의 `APP_KEY`가 같아야 합니다.
+- 실시간 방송을 쓰면 `BROADCAST_SERVERS`에 모든 서버의 주소를 적습니다.
+
 ## 로그
 
 오류는 `storage/logs/paravel.log`에 적습니다. `Paravel.Logging`으로 직접 적을 수도 있습니다.
@@ -112,4 +131,4 @@ Logger.Info('주문을 보냈습니다.', ['order', Order.Id]);
 
 ## 아직 없는 것
 
-웹소켓, HTTPS, Redis, 알림(Notification), 소셜 로그인
+HTTPS, Redis, 소셜 로그인

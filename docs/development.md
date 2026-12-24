@@ -23,10 +23,13 @@
 | `Paravel.Resource` | API에 보여 줄 값과 JSON:API |
 | `Paravel.Factory` | 테스트와 시더의 모델 |
 | `Paravel.Cache`, `Paravel.Queue`, `Paravel.Events`, `Paravel.Schedule`, `Paravel.Logging` | 캐시와 잠금, 큐, 이벤트, 스케줄, 로그 |
+| `Paravel.RateLimiter`, `Paravel.Maintenance` | 요청 제한, 점검 모드 |
+| `Paravel.Notifications`, `Paravel.Broadcast` | 알림, 웹소켓으로 하는 실시간 방송 |
+| `Paravel.Ai` | 언어 모델의 에이전트, 도구, 대화, 임베딩 |
 | `Paravel.Mail`, `Paravel.HttpClient`, `Paravel.Storage` | 메일, 다른 서버에 하는 요청, 파일 저장소 |
 | `Paravel.Lang` | 여러 언어의 글 |
 | `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |
-| `Paravel.Server` | 웹서버 |
+| `Paravel.Server` | 웹서버, 스트림, 웹소켓 |
 | `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
 | `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |

@@ -99,6 +99,7 @@ type
     procedure NeedValue(const Name: string);
     function IsProtected(const Name: string): Boolean;
     procedure Change(const Path: string; const Value: TData);
+    function EventName(const Name: string): string;
     procedure Run(const List: TNamedActions; const Name: string; const Args: TData);
     procedure Call(const Name: string; const Args: TData);
     procedure CallUpdated(const Name: string);
@@ -131,7 +132,9 @@ type
     procedure Action(const Name: string; Method: TLivewireIdAction); overload;
     procedure Action(const Name: string; Method: TLivewireTextAction); overload;
     procedure Action(const Name: string; Method: TLivewireDataAction); overload;
-    { Runs the method when any component or script dispatches the event }
+    (* Runs the method when any component or script dispatches the event. One from the server
+      comes with Laravel Echo, see Paravel.Broadcast. A value in braces is put in:
+        Listen('echo-private:orders.{orderId},.OrderShipped', Reload) *)
     procedure Listen(const Event: string; Method: TLivewireAction); overload;
     procedure Listen(const Event: string; Method: TLivewireIdAction); overload;
     procedure Listen(const Event: string; Method: TLivewireTextAction); overload;
@@ -179,6 +182,12 @@ type
     procedure Js(const Expression: string);
     { The page stays as it is in this request. }
     procedure SkipRender;
+    { Shows a text in the tag with wire:stream="name" while the action still runs. It goes behind
+      what is there, or takes its place with Replace. What stays afterwards is what the view
+      shows. False when the browser has gone }
+    function Stream(const Name, Text: string; Replace: Boolean = False): Boolean;
+    { The same with HTML. Never put input into it without EscapeHtml. }
+    function StreamHtml(const Name, Html: string; Replace: Boolean = False): Boolean;
     { For Paginate: after a search, for example }
     procedure ResetPage;
     procedure SetPage(Page: Integer);
@@ -213,7 +222,8 @@ function LivewirePayload(const Snapshot, Token: string; const Updates: TData;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.View,
+  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.Server,
+  Paravel.View,
   Paravel.Model, Paravel.Application, Paravel.LivewireScript;
 
 const
@@ -1002,6 +1012,62 @@ begin
   FCalls.Add(Item);
 end;
 
+{ JSON without any character outside of ASCII. The script of the browser reads the stream in
+  pieces that can end in the middle of a character. }
+function AsciiJson(const Data: TData): string;
+var
+  Text: UnicodeString;
+  I: Integer;
+begin
+  Text := UTF8Decode(ToJson(Data));
+  Result := '';
+  for I := 1 to Length(Text) do
+    if Ord(Text[I]) < 127 then
+      Result := Result + Chr(Ord(Text[I]))
+    else
+      Result := Result + '\u' + LowerCase(IntToHex(Ord(Text[I]), 4));
+end;
+
+function TLivewireComponent.StreamHtml(const Name, Html: string; Replace: Boolean): Boolean;
+var
+  Reply: TServerReply;
+  Body, Data: TData;
+begin
+  Reply := CurrentReply;
+  { In the first request there is no page yet. }
+  if (Reply = nil) or FMounting then Exit(True);
+  if not Reply.Begun then
+  begin
+    Reply.Status := 200;
+    Reply.Headers['Content-Type'] := 'text/event-stream';
+    Reply.Headers['Cache-Control'] := 'no-cache';
+    Reply.Headers['X-Accel-Buffering'] := 'no';
+    Reply.Headers['X-Livewire-Stream'] := '1';
+    { Without one, everything comes at the end. }
+    if not Reply.BeginStream then Exit(True);
+  end;
+  Body := TData.Map;
+  Body['id'] := FId;
+  Body['type'] := 'directive';
+  Body['name'] := Name;
+  Body['content'] := Html;
+  if Replace then
+    Body['mode'] := 'replace'
+  else
+    Body['mode'] := 'default';
+  { The script finds the pieces by how they begin and end. }
+  Data := TData.Map;
+  Data['stream'] := True;
+  Data['body'] := Body;
+  Data['endStream'] := True;
+  Result := Reply.Write(AsciiJson(Data));
+end;
+
+function TLivewireComponent.Stream(const Name, Text: string; Replace: Boolean): Boolean;
+begin
+  Result := StreamHtml(Name, EscapeHtml(Text), Replace);
+end;
+
 procedure TLivewireComponent.SkipRender;
 begin
   FSkipRender := True;
@@ -1056,13 +1122,31 @@ begin
     raise EHttp.Create(419, Format('"%s" of %s has no parts.', [Name, FName]));
 end;
 
+(* echo:orders.{orderId} -> echo:orders.5 *)
+function TLivewireComponent.EventName(const Name: string): string;
+var
+  Start, Stop: Integer;
+  Value: string;
+begin
+  Result := Name;
+  repeat
+    Start := Pos('{', Result);
+    Stop := Pos('}', Result);
+    if (Start = 0) or (Stop < Start) then Exit;
+    Value := Copy(Result, Start + 1, Stop - Start - 1);
+    NeedValue(Value);
+    Result := Copy(Result, 1, Start - 1) + StringReplace(GetValue(Value).AsString, '{', '',
+      [rfReplaceAll]) + Copy(Result, Stop + 1, MaxInt);
+  until False;
+end;
+
 procedure TLivewireComponent.Run(const List: TNamedActions; const Name: string;
   const Args: TData);
 var
   I: Integer;
 begin
   for I := 0 to High(List) do
-    if List[I].Name = Name then
+    if EventName(List[I].Name) = Name then
     begin
       if List[I].Kind in [akId, akText] then
         if Args.Count = 0 then
@@ -1246,7 +1330,7 @@ begin
   begin
     List := TData.List;
     for I := 0 to High(FListeners) do
-      List.Add(FListeners[I].Name);
+      List.Add(EventName(FListeners[I].Name));
     if List.Count > 0 then
       Effects['listeners'] := List;
     List := TData.Map;

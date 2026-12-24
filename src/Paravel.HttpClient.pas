@@ -13,7 +13,13 @@
 
     Http.Fake('https://api.example.com/*', Pairs(['order', Pairs(['id', 7])]));
 
-  After that, an address without a fake answer is an error. }
+  After that, an address without a fake answer is an error.
+
+  A long answer can be read while it comes:
+
+    function TReport.Take(const Part: string): Boolean;   // False ends it
+
+    Http.Receive(Take).Get('https://api.example.com/events'); }
 unit Paravel.HttpClient;
 
 {$mode delphi}{$H+}
@@ -54,6 +60,9 @@ type
     function Throw: IHttpResponse;
   end;
 
+  { Gets an answer in the parts in which it comes, which can end in the middle of a letter }
+  THttpReceiver = function(const Part: string): Boolean of object;
+
   IHttpRequest = interface
     { Goes before addresses without a server }
     function BaseUrl(const Url: string): IHttpRequest;
@@ -79,6 +88,9 @@ type
     function ConnectTimeout(Seconds: Double): IHttpRequest;
     { Tries so many times, when there is no answer, or 429 or 5xx. Waits in between. }
     function Retry(Times: Integer; Milliseconds: Integer = 0): IHttpRequest;
+    { The body goes there and not into Body. An answer with an error is in Body as always, and
+      Retry ends with the first part. Timeout is then how long nothing may come. }
+    function Receive(Receiver: THttpReceiver): IHttpRequest;
     function WithoutRedirecting: IHttpRequest;
     { Only for a server of your own while you develop }
     function WithoutVerifying: IHttpRequest;
@@ -112,6 +124,7 @@ type
     class function AsForm: IHttpRequest; static;
     class function Timeout(Seconds: Double): IHttpRequest; static;
     class function Retry(Times: Integer; Milliseconds: Integer = 0): IHttpRequest; static;
+    class function Receive(Receiver: THttpReceiver): IHttpRequest; static;
     class function Get(const Url: string): IHttpResponse; overload; static;
     class function Get(const Url: string; const Query: array of TData): IHttpResponse; overload;
       static;
@@ -172,6 +185,9 @@ type
     FForm, FHasBody, FFollow, FVerify: Boolean;
     FTimeout, FConnectTimeout: Double;
     FTimes, FPause: Integer;
+    FReceiver: THttpReceiver;
+    { Whether the receiver has got something }
+    FReceived: Boolean;
     procedure SetData(const Data: TData);
     procedure MakeParts(const Data: TData);
     function FullUrl(const Url: string): string;
@@ -195,6 +211,7 @@ type
     function Timeout(Seconds: Double): IHttpRequest;
     function ConnectTimeout(Seconds: Double): IHttpRequest;
     function Retry(Times, Milliseconds: Integer): IHttpRequest;
+    function Receive(Receiver: THttpReceiver): IHttpRequest;
     function WithoutRedirecting: IHttpRequest;
     function WithoutVerifying: IHttpRequest;
     function Get(const Url: string): IHttpResponse; overload;
@@ -211,6 +228,17 @@ type
     function Delete(const Url: string; const Data: array of TData): IHttpResponse; overload;
     function Send(const Method, Url: string): IHttpResponse;
   end;
+
+  { What the library needs while an answer comes in parts }
+  TReceiving = record
+    Handle: Pointer;
+    Request: THttpRequest;
+    Answer: THttpResponse;
+    { The receiver does not want more }
+    Ended: Boolean;
+    Error: TObject;
+  end;
+  PReceiving = ^TReceiving;
 
   TFakeAnswer = record
     Pattern, Body, ContentType: string;
@@ -462,6 +490,12 @@ begin
   Result := Self;
 end;
 
+function THttpRequest.Receive(Receiver: THttpReceiver): IHttpRequest;
+begin
+  FReceiver := Receiver;
+  Result := Self;
+end;
+
 function THttpRequest.WithoutRedirecting: IHttpRequest;
 begin
   FFollow := False;
@@ -583,12 +617,41 @@ begin
   end;
 end;
 
+{ Called by the library. An exception must not go through its code, so it waits in Error. }
+function CurlReceive(Data: PAnsiChar; Size, Count: PtrUInt; Target: Pointer): PtrUInt; cdecl;
+var
+  Status: Int64;
+  Part: string;
+begin
+  with PReceiving(Target)^ do
+  begin
+    Status := 0;
+    curl_easy_getinfo(Handle, CURLINFO_RESPONSE_CODE, Pointer(@Status));
+    if (Status < 200) or (Status > 299) then
+      Exit(CurlAppend(Data, Size, Count, @Answer.FBody));
+    Result := Size * Count;
+    if Result = 0 then Exit;
+    try
+      SetString(Part, Data, Result);
+      Request.FReceived := True;
+      Ended := not Request.FReceiver(Part);
+    except
+      Ended := True;
+      Error := TObject(AcquireExceptionObject);
+    end;
+    { Any other number than that of the bytes ends the request. }
+    if Ended then
+      Result := 0;
+  end;
+end;
+
 function THttpRequest.Perform(const Method, Url: string): IHttpResponse;
 var
   Handle: Pointer;
   List: PCurlList;
   Answer: THttpResponse;
   Fake: TFakeAnswer;
+  Receiving: TReceiving;
   Headers, Line, CertFile: string;
   Problem: array[0..255] of AnsiChar;
   I, Code: Integer;
@@ -615,6 +678,12 @@ begin
     Answer.FStatus := Fake.Status;
     Answer.FBody := Fake.Body;
     Answer.FHeaders := 'Content-Type: ' + Fake.ContentType;
+    if not Assigned(FReceiver) or not Answer.Successful then Exit;
+    { Small parts, so that a test finds a receiver that expects whole lines }
+    I := 1;
+    while (I <= Length(Fake.Body)) and FReceiver(Copy(Fake.Body, I, 50)) do
+      Inc(I, 50);
+    Answer.FBody := '';
     Exit;
   end;
   LoadCurlLibrary;
@@ -624,6 +693,10 @@ begin
   List := nil;
   Headers := '';
   Problem[0] := #0;
+  Receiving := Default(TReceiving);
+  Receiving.Handle := Handle;
+  Receiving.Request := Self;
+  Receiving.Answer := Answer;
   try
     Text(CURLOPT_URL, Url);
     { An address from outside must not read files. }
@@ -631,7 +704,14 @@ begin
     Number(CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP or CURLPROTO_HTTPS);
     { Its signals would hit any thread. }
     Number(CURLOPT_NOSIGNAL, 1);
-    Number(CURLOPT_TIMEOUT_MS, Round(FTimeout * 1000));
+    if Assigned(FReceiver) then
+    begin
+      { Less than one byte in a second, for so many seconds }
+      Number(CURLOPT_LOW_SPEED_LIMIT, 1);
+      Number(CURLOPT_LOW_SPEED_TIME, Max(Ceil(FTimeout), 1));
+    end
+    else
+      Number(CURLOPT_TIMEOUT_MS, Round(FTimeout * 1000));
     Number(CURLOPT_CONNECTTIMEOUT_MS, Round(FConnectTimeout * 1000));
     Number(CURLOPT_FOLLOWLOCATION, Ord(FFollow));
     Number(CURLOPT_MAXREDIRS, 5);
@@ -672,12 +752,22 @@ begin
       List := curl_slist_append(List, PAnsiChar(Line));
     end;
     curl_easy_setopt(Handle, CURLOPT_HTTPHEADER, List);
-    curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlAppend));
-    curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Answer.FBody));
+    if Assigned(FReceiver) then
+    begin
+      curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlReceive));
+      curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Receiving));
+    end
+    else
+    begin
+      curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlAppend));
+      curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Answer.FBody));
+    end;
     curl_easy_setopt(Handle, CURLOPT_HEADERFUNCTION, Pointer(@CurlAppend));
     curl_easy_setopt(Handle, CURLOPT_HEADERDATA, Pointer(@Headers));
     Code := curl_easy_perform(Handle);
-    if Code <> 0 then
+    if Receiving.Error <> nil then
+      raise Receiving.Error;
+    if (Code <> 0) and not Receiving.Ended then
     begin
       Line := string(PAnsiChar(@Problem));
       if Line = '' then
@@ -722,7 +812,7 @@ begin
       if (Result.Status < 500) and (Result.Status <> 429) then Exit;
     except
       on E: EHttpConnection do
-        if Try_ = FTimes then
+        if (Try_ = FTimes) or FReceived then
           raise;
     end;
     if (Try_ < FTimes) and (FPause > 0) and not Faking then
@@ -851,6 +941,11 @@ end;
 class function Http.Retry(Times, Milliseconds: Integer): IHttpRequest;
 begin
   Result := Request.Retry(Times, Milliseconds);
+end;
+
+class function Http.Receive(Receiver: THttpReceiver): IHttpRequest;
+begin
+  Result := Request.Receive(Receiver);
 end;
 
 class function Http.Get(const Url: string): IHttpResponse;

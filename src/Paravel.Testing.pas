@@ -40,7 +40,8 @@ interface
 
 uses
   Paravel.Application, SysUtils, Classes, fpcunit, Paravel.Support, Paravel.Server,
-  Paravel.Model, Paravel.Queue, Paravel.Events, Paravel.TestRunner;
+  Paravel.Model, Paravel.Queue, Paravel.Events, Paravel.Notifications, Paravel.Ai,
+  Paravel.TestRunner;
 
 type
   { For tests/Unit: Check, CheckEquals and so on, as in DUnit. Models and views live until
@@ -166,7 +167,21 @@ type
     procedure AssertNothingMailed;
     { After Queue.Fake. Without it, tests do each job at once. }
     procedure AssertPushed(JobClass: TJobClass; Count: Integer = -1);
+    { These jobs, one after the other }
+    procedure AssertChained(const Jobs: array of TJobClass);
+    { A batch with this name, and with so many jobs }
+    procedure AssertBatched(const Name: string; Count: Integer = -1);
     procedure AssertNothingPushed;
+    { After Notify.Fake. Channel can be '' for any. }
+    procedure AssertNotified(User: TModel; Notification: TNotificationClass;
+      const Channel: string = '');
+    procedure AssertNothingNotified;
+    { After Broadcast.Fake. Channel can be '' for any. }
+    procedure AssertBroadcast(const Event: string; const Channel: string = '');
+    procedure AssertNothingBroadcast;
+    { After Ai.Fake. Text can have * for any text. }
+    procedure AssertPrompted(Agent: TAgentClass; const Text: string = '*');
+    procedure AssertNothingPrompted;
     { After Event.Fake }
     procedure AssertDispatched(EventClass: TEventClass; Count: Integer = -1);
     { After Http.Fake. Url can have * for any text. }
@@ -183,8 +198,8 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
-  Paravel.Session, Paravel.Cache, Paravel.HttpClient, Paravel.Mail,
-  Paravel.Storage, Paravel.Tokens, Paravel.Lang;
+  Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient, Paravel.Mail,
+  Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -590,8 +605,12 @@ begin
   try
     inherited RunBare;
   finally
+    RateLimiter.Reset;
     Mail.StopFaking;
     Queue.StopFaking;
+    Notify.StopFaking;
+    Broadcast.StopFaking;
+    Ai.StopFaking;
     Event.StopFaking;
     Http.StopFaking;
     Storage.StopFaking;
@@ -998,6 +1017,100 @@ begin
       ToJson(Queue.Pushed)]));
 end;
 
+procedure TFeatureTestCase.AssertChained(const Jobs: array of TJobClass);
+var
+  I, J: Integer;
+  Item: TData;
+  Same: Boolean;
+begin
+  for I := 0 to Queue.Pushed.Count - 1 do
+  begin
+    Item := Queue.Pushed.At(I);
+    if not Item.Has('chain') or (Item['chain'].Count <> High(Jobs)) or
+      (Item['job'].AsString <> Jobs[0].ClassName) then Continue;
+    Same := True;
+    for J := 1 to High(Jobs) do
+      Same := Same and (Item['chain'].At(J - 1).AsString = Jobs[J].ClassName);
+    if Same then Exit;
+  end;
+  Fail('There is no such chain. The jobs: ' + ToJson(Queue.Pushed));
+end;
+
+procedure TFeatureTestCase.AssertBatched(const Name: string; Count: Integer);
+var
+  I, Found: Integer;
+begin
+  Found := 0;
+  for I := 0 to Queue.Pushed.Count - 1 do
+    if Queue.Pushed.At(I).Has('batch') and (Queue.Pushed.At(I)['batch'].AsString = Name) then
+      Inc(Found);
+  if (Found = 0) and (Count < 0) or (Count >= 0) and (Found <> Count) then
+    Fail(Format('The batch "%s" has %d jobs. The jobs: %s', [Name, Found, ToJson(Queue.Pushed)]));
+end;
+
+procedure TFeatureTestCase.AssertNotified(User: TModel; Notification: TNotificationClass;
+  const Channel: string);
+var
+  I: Integer;
+  Item: TData;
+begin
+  for I := 0 to Notify.Sent.Count - 1 do
+  begin
+    Item := Notify.Sent.At(I);
+    if (Item['notification'].AsString = Notification.ClassName) and
+      (Item['to'].AsString = User.Info.MorphType + ':' + User.Key.AsString) and
+      ((Channel = '') or (Item['channel'].AsString = Channel)) then Exit;
+  end;
+  Fail(Format('%s was not sent to this user. The notifications: %s', [Notification.ClassName,
+    ToJson(Notify.Sent)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingNotified;
+begin
+  if Notify.Sent.Count > 0 then
+    Fail('There are notifications: ' + ToJson(Notify.Sent));
+end;
+
+procedure TFeatureTestCase.AssertPrompted(Agent: TAgentClass; const Text: string);
+var
+  I: Integer;
+begin
+  for I := 0 to Ai.Prompted.Count - 1 do
+    if (Ai.Prompted.At(I)['agent'].AsString = Agent.ClassName) and
+      MatchesPattern(Text, Ai.Prompted.At(I)['prompt'].AsString) then Exit;
+  Fail(Format('%s was not asked "%s". The prompts: %s', [Agent.ClassName, Text,
+    ToJson(Ai.Prompted)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingPrompted;
+begin
+  if Ai.Prompted.Count > 0 then
+    Fail('There are prompts: ' + ToJson(Ai.Prompted));
+end;
+
+procedure TFeatureTestCase.AssertBroadcast(const Event, Channel: string);
+var
+  I, J: Integer;
+  Item: TData;
+begin
+  for I := 0 to Broadcast.Sent.Count - 1 do
+  begin
+    Item := Broadcast.Sent.At(I);
+    if Item['event'].AsString <> Event then Continue;
+    if Channel = '' then Exit;
+    for J := 0 to Item['channels'].Count - 1 do
+      if Item['channels'].At(J).AsString = Channel then Exit;
+  end;
+  Fail(Format('%s was not broadcast%s. The events: %s', [Event, IfThen(Channel <> '', ' on ' +
+    Channel), ToJson(Broadcast.Sent)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingBroadcast;
+begin
+  if Broadcast.Sent.Count > 0 then
+    Fail('There are events for browsers: ' + ToJson(Broadcast.Sent));
+end;
+
 procedure TFeatureTestCase.AssertNothingPushed;
 begin
   if Queue.Pushed.Count > 0 then
@@ -1069,6 +1182,8 @@ begin
   { Slow hashes and real mails have no place in tests. }
   SetEnv('BCRYPT_ROUNDS', '4');
   SetEnv('CACHE_STORE', 'memory');
+  SetEnv('THROTTLE_STORE', 'memory');
+  SetEnv('SESSION_DRIVER', 'file');
   SetEnv('QUEUE_CONNECTION', 'sync');
   SetEnv('MAIL_MAILER', 'array');
   LoadEnv(BasePath('.env.testing'));

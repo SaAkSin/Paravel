@@ -113,6 +113,7 @@ S3 같은 곳에 두려면 [파일 저장소](storage.md)를 보세요. 올라�
 | `HtmlText(Text)`, `PlainText(Text)`, `NoContent` | HTML, 텍스트, 빈 응답 |
 | `Redirect('/posts')`, `RedirectRoute('posts.show', [5])`, `Back` | 다른 주소로 보내기 |
 | `SendFile(FileName)`, `Download(FileName, Name)` | 파일 보여 주기, 내려받기 |
+| `Stream(Proc)`, `EventStream(Proc)`, `StreamDownload(Proc, Name)` | [만드는 대로 보내기](realtime.md) |
 | `Abort(403)` | 오류 페이지 |
 
 응답에는 `WithStatus`, `WithHeader`, `WithCookie`, `WithFlash`, `WithInput`, `WithErrors`를 이어 쓸 수 있습니다.
@@ -143,8 +144,26 @@ initialization
 
 - 라우트에 `.Middleware(['member'])`로 붙입니다. `role:admin,editor`처럼 적으면 콜론 뒤의 값이 `Next.Args`에 들어갑니다.
 - `Route.Global`은 모든 요청에 붙입니다. `WithoutMiddleware`는 그룹이 붙인 것을 뺍니다.
-- `throttle:60,1`은 한 주소에서 1분에 60번까지만 받습니다.
+- `throttle:60,1`은 한 주소에서 1분에 60번까지만 받습니다. 요청마다 다르게 하려면 [이름 있는 제한](#요청-제한)을 씁니다.
 - `api`는 세션과 CSRF 토큰을 쓰지 않고, 오류를 JSON으로 답합니다.
+
+### 요청 제한
+
+`Paravel.RateLimiter`를 씁니다.
+
+```pascal
+function ApiLimits(Request: TRequest): TLimits;
+begin
+  Result := [Limit.PerMinute(60).By(Request.Ip)];
+  if Request.User <> nil then
+    Result := [Limit.PerMinute(600).By(Request.User.Key.AsString)];
+end;
+
+RateLimiter.Define('api', ApiLimits);
+Route.Get('/posts', ListPosts).Middleware(['throttle:api']);
+```
+
+`RateLimiter.Hit`, `TooMany`, `AvailableIn`, `Clear`로 로그인 시도 같은 다른 일도 셀 수 있습니다. 서버가 여러 대이면 [횟수를 함께 적을 곳](configuration.md#서버가-여러-대일-때)을 정하세요.
 
 ## 세션
 
@@ -155,6 +174,6 @@ Request.Session.Regenerate;
 
 - `Pull`은 읽고 지웁니다. `Flash`는 다음 요청까지만 둡니다. `Flush`는 모두 지웁니다.
 - 직접 만든 로그인에서는 `Regenerate`를 불러 세션 번호를 바꾸세요. `Auth`는 저절로 바꿉니다.
-- 값은 `storage/sessions`에 있고, 브라우저에는 번호만 갑니다.
+- 값은 `storage/sessions`에 있고, 브라우저에는 번호만 갑니다. `SESSION_DRIVER=database`이면 데이터베이스에 둡니다.
 
 `GET`이 아닌 폼에는 `@csrf`가 있어야 합니다([뷰](views.md#폼)).

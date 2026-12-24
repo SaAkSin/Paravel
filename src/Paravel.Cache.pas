@@ -118,8 +118,8 @@ procedure RegisterCacheStore(const Name: string; Store: TCacheStore);
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, Unix,{$endif} Classes, DateUtils, Paravel.Crypto, Paravel.Database,
-  Paravel.Application;
+  {$ifdef UNIX}BaseUnix, Unix,{$endif} Classes, DateUtils, Math, Paravel.Crypto, Paravel.Database,
+  Paravel.RateLimiter, Paravel.Application;
 
 type
   TMemoryItem = class
@@ -846,6 +846,48 @@ begin
   Result := TCacheLock.Create(Store, Name, Owner, 0);
 end;
 
+{ For Paravel.RateLimiter }
+
+{ MySQL takes a and A for the same key, and a key can be long. The hash is always exact. }
+function ExactKey(const Key: string): string;
+begin
+  Result := 'throttle:' + ToHex(Sha256(Key));
+end;
+
+function CountShared(const Store, Name: string; Amount, Seconds: Integer; out Left: Integer): Integer;
+var
+  Place: TCacheStore;
+  Text, Key: string;
+  Expires: Int64;
+  I: Integer;
+begin
+  Place := FindStore(Store);
+  Key := ExactKey(Name);
+  Result := 0;
+  { Again when another server has counted in the meantime. In a transaction, the database may
+    show the old number for ever, so there is an end to it. }
+  for I := 1 to 100 do
+    if Place.Read(Key, Text, Expires) then
+    begin
+      Result := StrToIntDef(Text, 0) + Amount;
+      Left := Max(Expires - UnixNow, 1);
+      if (Amount = 0) or Place.Swap(Key, Text, IntToStr(Result), Expires) then Exit;
+    end
+    else
+    begin
+      Result := Amount;
+      Left := 0;
+      if Amount = 0 then Exit;
+      Left := Max(Seconds, 1);
+      if Place.Add(Key, IntToStr(Amount), UnixNow + Left) then Exit;
+    end;
+end;
+
+procedure ClearShared(const Store, Key: string);
+begin
+  FindStore(Store).Delete(ExactKey(Key));
+end;
+
 class procedure Cache.CreateTables;
 begin
   with Schema.CreateTable('cache') do
@@ -879,6 +921,8 @@ begin
 end;
 
 initialization
+  SharedCount := CountShared;
+  SharedClear := ClearShared;
   RegisterCommand('cache:clear', 'Forget everything in the cache', ClearCache);
   RegisterCommand('cache:prune', 'Delete what is over in the cache', PruneCache);
   Stores := TStringList.Create;

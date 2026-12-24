@@ -213,6 +213,22 @@ Route.Livewire('/todos', 'todo-list').Name('todos.index').Middleware(['admin']);
 
 `@persist('player')`와 `@endpersist` 사이는 `wire:navigate`로 다른 페이지에 가도 그대로 있습니다. `@teleport('body')`와 `@endteleport` 사이는 그 자리로 옮겨집니다.
 
+## 쓰는 대로 보여 주기
+
+액션이 끝나기 전에 글을 보냅니다. [AI](ai.md)의 답처럼 오래 걸리는 글에 씁니다.
+
+```pascal
+Stream('answer', '한 부분');
+```
+
+```html
+<p wire:stream="answer">{{ $answer }}</p>
+```
+
+글은 뒤에 이어지고, 셋째 값이 `True`이면 바꿔 씁니다. 액션이 끝나면 뷰의 내용이 남으므로 전체 글을 속성에도 넣으세요. HTML은 `StreamHtml`로 보냅니다.
+
+다른 사람이 한 일을 바로 보여 주려면 [실시간 방송](realtime.md#실시간-방송)을 듣습니다.
+
 ## 배포
 
 브라우저에 있는 값은 서버의 키로 서명합니다. 키는 처음 쓸 때 `storage/livewire.key`에 만들어집니다. 서버가 여러 대이면 모든 서버의 `.env`에 같은 `APP_KEY`를 32자 이상으로 적으세요. 키가 바뀌면 열려 있던 페이지는 새로고침해야 합니다.
@@ -223,7 +239,7 @@ Route.Livewire('/todos', 'todo-list').Name('todos.index').Middleware(['admin']);
 
 ## 아직 없는 것
 
-파일 올리기, 아일랜드(`@island`), 스트리밍(`wire:stream`), 컴포넌트 태그 안의 내용(슬롯), 컴포넌트에 붙이는 `wire:model`, `@assets`, 액션이 브라우저에 돌려주는 값, 폼 객체는 아직 없습니다.
+파일 올리기, 아일랜드(`@island`), 컴포넌트 태그 안의 내용(슬롯), 컴포넌트에 붙이는 `wire:model`, `@assets`, 액션이 브라우저에 돌려주는 값, 폼 객체는 아직 없습니다.
 
 ## 스크립트 바꾸기
 

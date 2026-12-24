@@ -74,6 +74,8 @@ Result := View('posts.index', ['posts', Posts]);
 | 다른 프로그램에 API 내주기 | [API](docs/api.md) |
 | 파일을 두고 S3에 올리기 | [파일 저장소](docs/storage.md) |
 | 메일, 뒤로 미루는 일, 정해진 시간의 일 | [메일](docs/mail.md), [큐, 이벤트, 스케줄](docs/queue.md) |
+| 여러 길로 알리기, 열려 있는 페이지에 바로 보내기 | [알림](docs/notifications.md), [스트리밍과 실시간 방송](docs/realtime.md) |
+| 언어 모델에게 묻기 | [AI](docs/ai.md) |
 | 다른 서버의 API 쓰기, 값을 얼마 동안 두기 | [다른 서버에 요청하기](docs/http-client.md), [캐시와 잠금](docs/cache.md) |
 | 프로젝트의 테스트를 쓰고 실행하기 | [테스트](docs/testing.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
@@ -92,6 +94,11 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 다음 버전
+    * 추가: 큐의 체인과 배치, 알림(메일, 데이터베이스, Slack)
+    * 추가: 스트리밍 응답과 SSE, 웹소켓과 실시간 방송, Livewire의 `wire:stream`
+    * 추가: AI 에이전트(GPT, Claude, Gemini, Grok), 도구, 대화, 임베딩
+    * 추가: 이름 있는 요청 제한, 데이터베이스 세션, 점검 모드
 * 0.2.0
     * 추가: 로그인, 정책, 해시와 암호화, 서명된 주소, CORS
     * 추가: 캐시, 큐, 이벤트, 스케줄, 메일, HTTP 클라이언트, 로그 채널
@@ -105,7 +112,7 @@ tests/run.sh
     * 추가: `tests/Unit`과 `tests/Feature`의 테스트
     * 추가: Vite, `ASSET_URL`, 정적 파일의 캐시 헤더
 
-아직 없는 것: 웹소켓, HTTPS, Redis, 알림(Notification), 소셜 로그인
+아직 없는 것: HTTPS, Redis, 소셜 로그인
 
 ## 정보
 
