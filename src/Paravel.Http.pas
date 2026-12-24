@@ -1385,6 +1385,19 @@ begin
   Result := AddressWith('page', IntToStr(Page));
 end;
 
+{ For TCursorPaginator }
+function CursorOfRequest: string;
+begin
+  Result := '';
+  if Current <> nil then
+    Result := Current.Query['cursor'].AsString;
+end;
+
+function AddressOfCursor(const Cursor: string): string;
+begin
+  Result := AddressWith('cursor', Cursor);
+end;
+
 { For views }
 
 function FnCsrfToken(const Args: array of TData): TData;
@@ -1451,6 +1464,8 @@ end;
 initialization
   CurrentPage := PageOfRequest;
   PageUrl := AddressOfPage;
+  CurrentCursor := CursorOfRequest;
+  CursorUrl := AddressOfCursor;
   RegisterViewFunction('csrf_token', FnCsrfToken);
   RegisterViewFunction('csrf_field', FnCsrfField);
   RegisterViewFunction('old', FnOld);

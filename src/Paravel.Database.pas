@@ -1,4 +1,4 @@
-{ Connections to SQLite and MySQL, tables and migrations. The query builder is
+{ Connections to SQLite, MySQL and PostgreSQL, tables and migrations. The query builder is
   in Paravel.Model. }
 unit Paravel.Database;
 
@@ -34,9 +34,11 @@ type
   { One connection, for one thread at a time }
   TConnection = class
   private
-    FDatabase: string;
+    FDatabase, FPrefix: string;
     FLevel: Integer;
   protected
+    { DB_HOST, or DB_REPORTS_HOST for the connection reports }
+    function Setting(const Name: string; const Default: string = ''): string;
     { Values are in the place of question marks. Rows may be nil. }
     procedure Run(const Sql: string; const Values: array of TData; Rows: PDataArray); virtual; abstract;
   public
@@ -48,10 +50,13 @@ type
     procedure Commit;
     procedure Rollback;
     function LastId: Int64; virtual; abstract;
+    { Execute for an insert. Returns the number that the database gave to the row. }
+    function ExecuteInsert(const Sql: string; const Values: array of TData; const Table,
+      Key: string): Int64; virtual;
     function ChangedRows: Int64; virtual; abstract;
     function HasTable(const Name: string): Boolean; virtual; abstract;
     function Columns(const Table: string): TStringArray; virtual; abstract;
-    { sqlite or mysql }
+    { sqlite, mysql or pgsql }
     function Driver: string; virtual; abstract;
     property Database: string read FDatabase;
     { How many transactions are inside of each other }
@@ -70,11 +75,13 @@ type
   TQueryEvent = procedure(const Sql: string; Milliseconds: Integer);
 
   { The connection of this thread. The settings come from .env: DB_CONNECTION,
-    DB_DATABASE, DB_HOST, DB_PORT, DB_SOCKET, DB_USERNAME and DB_PASSWORD. }
+    DB_DATABASE, DB_HOST, DB_PORT, DB_SOCKET, DB_USERNAME and DB_PASSWORD. A second
+    connection has a name, and settings with that name in them: DB.Connection('reports') has
+    DB_REPORTS_CONNECTION, DB_REPORTS_DATABASE and so on. }
   DB = class
   public
-    class function Connection: TConnection; static;
-    { Closes the connection of this thread }
+    class function Connection(const Name: string = ''): TConnection; static;
+    { Closes the connections of this thread }
     class procedure Disconnect; static;
     class function Raw(const Sql: string): TRawSql; static;
     { Rows for SQL with question marks: DB.Select('... where id = ?', [5]) }
@@ -82,7 +89,7 @@ type
     class function Select(const Sql: string): TDataArray; overload; static;
     class function Statement(const Sql: string; const Values: array of TData): Int64; overload; static;
     class function Statement(const Sql: string): Int64; overload; static;
-    class function Transaction: ITransaction; static;
+    class function Transaction(const Connection: string = ''): ITransaction; static;
     { Undoes what a request has left open }
     class procedure RollbackAll; static;
     { For tests: begins a transaction around all requests until ReleaseTransaction, which
@@ -99,6 +106,9 @@ type
     FAutoIncrement, FChange, FIndex, FNullable, FPrimary, FUnique, FUnsigned: Boolean;
     FTable: TBlueprint;
     function Definition(Driver: string; Adding: Boolean): string;
+    { The type of the column in PostgreSQL }
+    function PgKind: string;
+    function PgDefault: string;
   public
     function Nullable: TColumn;
     function Default(const Value: TData): TColumn;
@@ -157,8 +167,15 @@ type
     function Timestamp(const AName: string): TColumn;
     function Json(const AName: string): TColumn;
     function Binary(const AName: string): TColumn;
+    { For keys that are no numbers. See Uuids in Paravel.Model. }
+    function Uuid(const AName: string = 'id'): TColumn;
     { For the id of another table. Constrained makes it a foreign key. }
     function ForeignId(const AName: string): TColumn;
+    { For the uuid of another table }
+    function ForeignUuid(const AName: string): TColumn;
+    { taggable_type and taggable_id, for MorphTo in a model }
+    procedure Morphs(const AName: string);
+    procedure UuidMorphs(const AName: string);
     { created_at and updated_at }
     procedure Timestamps;
     { deleted_at }
@@ -180,6 +197,9 @@ type
 
   Schema = class
   public
+    { The following tables are in this connection, until UseConnection(''). After a
+      migration it is always the first one again. }
+    class procedure UseConnection(const Name: string); static;
     class function CreateTable(const Name: string): TBlueprint; static;
     { Does nothing when the table exists }
     class function CreateTableIfMissing(const Name: string): TBlueprint; static;
@@ -252,11 +272,16 @@ var
 implementation
 
 uses
-  Types, DynLibs, StrUtils, Math, Contnrs, Paravel.MySqlLib;
+  Types, DynLibs, StrUtils, Math, Contnrs, Paravel.MySqlLib, Paravel.PgLib;
 
 type
   { A table has to be made again, which would delete rows of other tables. }
   EForeignKeys = class(EDatabase);
+
+  TNamedConnection = class
+    Name: string;
+    Link: TConnection;
+  end;
 
   TLiteConnection = class(TConnection)
   private
@@ -265,7 +290,7 @@ type
   protected
     procedure Run(const Sql: string; const Values: array of TData; Rows: PDataArray); override;
   public
-    constructor Create;
+    constructor Create(const Prefix: string);
     constructor CreateReader(const FileName: string);
     destructor Destroy; override;
     function LastId: Int64; override;
@@ -286,9 +311,33 @@ type
   protected
     procedure Run(const Sql: string; const Values: array of TData; Rows: PDataArray); override;
   public
-    constructor Create;
+    constructor Create(const Prefix: string);
     destructor Destroy; override;
     function LastId: Int64; override;
+    function ChangedRows: Int64; override;
+    function HasTable(const Name: string): Boolean; override;
+    function Columns(const Table: string): TStringArray; override;
+    function Driver: string; override;
+  end;
+
+  TPgConnection = class(TConnection)
+  private
+    FLink: PPgLink;
+    FChanged: Int64;
+    { Which tables have which key: 'users.id' }
+    FKeys: TStringList;
+    procedure Connect;
+    procedure Fail(const Sql: string; Res: PPgResult);
+    function Translated(const Sql: string; out Count: Integer): string;
+    procedure ReadRows(Res: PPgResult; Rows: PDataArray);
+  protected
+    procedure Run(const Sql: string; const Values: array of TData; Rows: PDataArray); override;
+  public
+    constructor Create(const Prefix: string);
+    destructor Destroy; override;
+    function LastId: Int64; override;
+    function ExecuteInsert(const Sql: string; const Values: array of TData; const Table,
+      Key: string): Int64; override;
     function ChangedRows: Int64; override;
     function HasTable(const Name: string): Boolean; override;
     function Columns(const Table: string): TStringArray; override;
@@ -311,6 +360,9 @@ threadvar
   { The transactions that belong to a test, and not to a request }
   HeldLevel: Integer;
   ThreadConnection: TConnection;
+  { TNamedConnection, or nil }
+  OtherConnections: TObjectList;
+  SchemaConnection: string;
   ThreadBlueprint: TBlueprint;
 
 var
@@ -354,6 +406,18 @@ procedure Report(const Sql: string; Start: QWord);
 begin
   if Assigned(OnQuery) then
     OnQuery(Sql, GetTickCount64 - Start);
+end;
+
+function TConnection.Setting(const Name, Default: string): string;
+begin
+  Result := Env(FPrefix + Name, Default);
+end;
+
+function TConnection.ExecuteInsert(const Sql: string; const Values: array of TData; const Table,
+  Key: string): Int64;
+begin
+  Execute(Sql, Values);
+  Result := LastId;
 end;
 
 function TConnection.Select(const Sql: string; const Values: array of TData): TDataArray;
@@ -506,11 +570,12 @@ begin
   end;
 end;
 
-constructor TLiteConnection.Create;
+constructor TLiteConnection.Create(const Prefix: string);
 begin
   inherited Create;
+  FPrefix := Prefix;
   LoadLite;
-  FDatabase := Env('DB_DATABASE', 'database/database.sqlite');
+  FDatabase := Setting('DATABASE', 'database/database.sqlite');
   if (FDatabase <> ':memory:') and (FDatabase[1] <> '/') then
     FDatabase := BasePath(FDatabase);
   if FDatabase <> ':memory:' then
@@ -664,10 +729,11 @@ end;
 const
   ER_DUP_ENTRY = 1062;
 
-constructor TMySqlLink.Create;
+constructor TMySqlLink.Create(const Prefix: string);
 begin
   inherited Create;
-  FDatabase := Env('DB_DATABASE', 'laravel');
+  FPrefix := Prefix;
+  FDatabase := Setting('DATABASE', 'laravel');
   LoadMySqlLibrary;
   { The library may calculate in ways that raise exceptions in Pascal. }
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow,
@@ -703,10 +769,10 @@ begin
   mysql_options(FHandle, MYSQL_OPT_LOCAL_INFILE, @Number);
   Flag := 1;
   mysql_options(FHandle, MYSQL_OPT_GET_SERVER_PUBLIC_KEY, @Flag);
-  Host := Env('DB_HOST', '127.0.0.1');
-  User := Env('DB_USERNAME', 'root');
-  Password := Env('DB_PASSWORD', '');
-  SocketFile := Env('DB_SOCKET', '');
+  Host := Setting('HOST', '127.0.0.1');
+  User := Setting('USERNAME', 'root');
+  Password := Setting('PASSWORD');
+  SocketFile := Setting('SOCKET');
   Socket := nil;
   Number := MYSQL_PROTOCOL_TCP;
   if SocketFile <> '' then
@@ -717,7 +783,7 @@ begin
   end;
   mysql_options(FHandle, MYSQL_OPT_PROTOCOL, @Number);
   if mysql_real_connect(FHandle, PAnsiChar(Host), PAnsiChar(User), PAnsiChar(Password),
-    PAnsiChar(FDatabase), Env('DB_PORT', 3306), Socket, CLIENT_MULTI_RESULTS) = nil then
+    PAnsiChar(FDatabase), StrToIntDef(Setting('PORT'), 3306), Socket, CLIENT_MULTI_RESULTS) = nil then
   begin
     Text := string(mysql_error(FHandle));
     mysql_close(FHandle);
@@ -928,6 +994,326 @@ begin
   Result := 'mysql';
 end;
 
+{ PostgreSQL }
+
+const
+  { The kinds of columns, as the server numbers them }
+  PG_BOOL = 16;
+  PG_BYTEA = 17;
+  PG_INT8 = 20;
+  PG_INT2 = 21;
+  PG_INT4 = 23;
+  PG_FLOAT4 = 700;
+  PG_FLOAT8 = 701;
+
+constructor TPgConnection.Create(const Prefix: string);
+begin
+  inherited Create;
+  FPrefix := Prefix;
+  FKeys := TStringList.Create;
+  FDatabase := Setting('DATABASE', 'laravel');
+  LoadPgLibrary;
+  { The library may calculate in ways that raise exceptions in Pascal. }
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow,
+    exPrecision]);
+  Connect;
+end;
+
+destructor TPgConnection.Destroy;
+begin
+  if FLink <> nil then
+    PQfinish(FLink);
+  FKeys.Free;
+  inherited Destroy;
+end;
+
+procedure TPgConnection.Connect;
+var
+  Texts: array[0..15] of string;
+  Names, Values: array[0..8] of PAnsiChar;
+  Count: Integer;
+  Text: string;
+
+  procedure Add(const Name, Value: string);
+  begin
+    if Value = '' then Exit;
+    Texts[Count * 2] := Name;
+    Texts[Count * 2 + 1] := Value;
+    Names[Count] := PAnsiChar(Texts[Count * 2]);
+    Values[Count] := PAnsiChar(Texts[Count * 2 + 1]);
+    Inc(Count);
+  end;
+
+begin
+  if FLink <> nil then
+    PQfinish(FLink);
+  FLevel := 0;
+  Count := 0;
+  { The directory of a socket can be here as well. }
+  Add('host', Setting('SOCKET', Setting('HOST', '127.0.0.1')));
+  Add('port', Setting('PORT', '5432'));
+  Add('dbname', FDatabase);
+  Add('user', Setting('USERNAME', 'postgres'));
+  Add('password', Setting('PASSWORD'));
+  Add('sslmode', Setting('SSLMODE', 'prefer'));
+  Add('connect_timeout', '10');
+  Add('client_encoding', 'UTF8');
+  Names[Count] := nil;
+  Values[Count] := nil;
+  FLink := PQconnectdbParams(@Names, @Values, 0);
+  if PQstatus(FLink) <> CONNECTION_OK then
+  begin
+    Text := Trim(string(PQerrorMessage(FLink)));
+    PQfinish(FLink);
+    FLink := nil;
+    raise EDatabase.Create('There is no connection to PostgreSQL: ' + Text);
+  end;
+  { TryParseDateTime reads dates in this form. }
+  Text := 'set datestyle = iso; set client_min_messages = warning';
+  if Setting('SCHEMA') <> '' then
+    Text := Text + '; set search_path = "' + StringReplace(Setting('SCHEMA'), '"', '""',
+      [rfReplaceAll]) + '"';
+  PQclear(PQexec(FLink, PAnsiChar(Text)));
+end;
+
+procedure TPgConnection.Fail(const Sql: string; Res: PPgResult);
+var
+  Error: EDatabase;
+  Text: string;
+begin
+  Text := Trim(string(PQresultErrorMessage(Res)));
+  if Text = '' then
+    Text := Trim(string(PQerrorMessage(FLink)));
+  Error := EDatabase.Create(Text + #10 + 'SQL: ' + Sql);
+  Error.FSql := Sql;
+  Error.FUnique := string(PQresultErrorField(Res, PG_DIAG_SQLSTATE)) = '23505';
+  raise Error;
+end;
+
+{ $1 in the place of the first question mark and so on, and names in double quotes in the
+  place of backticks. Two question marks are one, for operators of JSON. }
+function TPgConnection.Translated(const Sql: string; out Count: Integer): string;
+var
+  I: Integer;
+  Quote: Char;
+begin
+  Result := '';
+  Count := 0;
+  Quote := #0;
+  I := 1;
+  while I <= Length(Sql) do
+  begin
+    if Quote = '`' then
+    begin
+      if Sql[I] = '`' then
+      begin
+        Quote := #0;
+        Result := Result + '"';
+      end
+      else if Sql[I] = '"' then
+        Result := Result + '""'
+      else
+        Result := Result + Sql[I];
+    end
+    else if Quote <> #0 then
+    begin
+      if Sql[I] = Quote then
+        Quote := #0;
+      Result := Result + Sql[I];
+    end
+    else if Sql[I] = '`' then
+    begin
+      Quote := '`';
+      Result := Result + '"';
+    end
+    else if Sql[I] in ['''', '"'] then
+    begin
+      Quote := Sql[I];
+      Result := Result + Sql[I];
+    end
+    else if (Sql[I] = '?') and (Copy(Sql, I + 1, 1) = '?') then
+    begin
+      Inc(I);
+      Result := Result + '?';
+    end
+    else if Sql[I] = '?' then
+    begin
+      Inc(Count);
+      Result := Result + '$' + IntToStr(Count);
+    end
+    else
+      Result := Result + Sql[I];
+    Inc(I);
+  end;
+end;
+
+{ \x00ff, as the server writes and reads bytes }
+function PgBytes(const Bytes: string): string;
+var
+  I: Integer;
+begin
+  Result := '\x';
+  for I := 1 to Length(Bytes) do
+    Result := Result + LowerCase(HexStr(Ord(Bytes[I]), 2));
+end;
+
+function FromPgBytes(const Text: string): string;
+var
+  I: Integer;
+begin
+  SetLength(Result, (Length(Text) - 2) div 2);
+  for I := 1 to Length(Result) do
+    Result[I] := Chr(StrToInt('$' + Copy(Text, I * 2 + 1, 2)));
+end;
+
+procedure TPgConnection.ReadRows(Res: PPgResult; Rows: PDataArray);
+var
+  I, J: Integer;
+  Row, Value: TData;
+  Text: string;
+begin
+  SetLength(Rows^, PQntuples(Res));
+  for I := 0 to High(Rows^) do
+  begin
+    Row := TData.Map;
+    for J := 0 to PQnfields(Res) - 1 do
+    begin
+      Value := TData.Null;
+      if PQgetisnull(Res, I, J) = 0 then
+      begin
+        SetString(Text, PQgetvalue(Res, I, J), PQgetlength(Res, I, J));
+        case PQftype(Res, J) of
+          PG_BOOL: Value := Text = 't';
+          PG_BYTEA: Value := FromPgBytes(Text);
+          PG_INT2, PG_INT4, PG_INT8: Value := StrToInt64(Text);
+          PG_FLOAT4, PG_FLOAT8:
+            begin
+              Value := Text;
+              if Value.IsNumeric then
+                Value := Value.AsFloat;
+            end;
+        else
+          Value := Text;
+        end;
+      end;
+      Row[string(PQfname(Res, J))] := Value;
+    end;
+    Rows^[I] := Row;
+  end;
+end;
+
+procedure TPgConnection.Run(const Sql: string; const Values: array of TData; Rows: PDataArray);
+var
+  Text: string;
+  Texts: array of string;
+  Items: array of PAnsiChar;
+  I, Count: Integer;
+  Res: PPgResult;
+begin
+  { The server may have closed a connection that nobody has used for a long time. Reading
+    shows it, before anything is sent. }
+  if (FLink = nil) or (FLevel = 0) and ((PQconsumeInput(FLink) = 0) or
+    (PQstatus(FLink) <> CONNECTION_OK)) then
+    Connect;
+  Text := Translated(Sql, Count);
+  if Count <> Length(Values) then
+    raise EDatabase.CreateFmt('The statement has %d question marks, but %d values.'#10'SQL: %s',
+      [Count, Length(Values), Sql]);
+  if Count = 0 then
+    Res := PQexec(FLink, PAnsiChar(Text))
+  else
+  begin
+    { The server knows what kind of value it needs, so all of them can go as texts. }
+    SetLength(Texts, Count);
+    SetLength(Items, Count);
+    for I := 0 to High(Values) do
+    begin
+      Items[I] := nil;
+      if Values[I].IsNull then Continue;
+      if Values[I].Kind = dkBoolean then
+        Texts[I] := IntToStr(Ord(Values[I].AsBoolean))
+      else
+        Texts[I] := Values[I].AsString;
+      if (Pos(#0, Texts[I]) > 0) or not IsUtf8(Texts[I]) then
+        Texts[I] := PgBytes(Texts[I]);
+      Items[I] := PAnsiChar(Texts[I]);
+    end;
+    Res := PQexecParams(FLink, PAnsiChar(Text), Count, nil, @Items[0], nil, nil, 0);
+  end;
+  try
+    if not (PQresultStatus(Res) in [PGRES_EMPTY_QUERY, PGRES_COMMAND_OK, PGRES_TUPLES_OK]) then
+      Fail(Sql, Res);
+    FChanged := StrToInt64Def(string(PQcmdTuples(Res)), 0);
+    if Rows <> nil then
+      ReadRows(Res, Rows);
+  finally
+    PQclear(Res);
+  end;
+end;
+
+{ Of the last insert into a table that counts its rows }
+function TPgConnection.LastId: Int64;
+begin
+  Result := Select('select lastval() as id', [])[0]['id'].AsInteger;
+end;
+
+function TPgConnection.ExecuteInsert(const Sql: string; const Values: array of TData; const Table,
+  Key: string): Int64;
+var
+  Name, Column: string;
+  Index: Integer;
+  Rows: TDataArray;
+begin
+  Name := Table + '.' + Key;
+  Index := FKeys.IndexOfName(Name);
+  if Index < 0 then
+  begin
+    { An error for a table without such a column would spoil the transaction. }
+    Index := FKeys.Add(Name + '=no');
+    for Column in Columns(Table) do
+      if Column = Key then
+        FKeys.ValueFromIndex[Index] := 'yes';
+  end;
+  Result := 0;
+  if FKeys.ValueFromIndex[Index] = 'yes' then
+  begin
+    Rows := Select(Sql + ' returning ' + QuoteName(Key), Values);
+    if (Rows <> nil) and Rows[0].At(0).IsNumeric then
+      Result := Rows[0].At(0).AsInteger;
+  end
+  else
+    Execute(Sql, Values);
+end;
+
+function TPgConnection.ChangedRows: Int64;
+begin
+  Result := FChanged;
+end;
+
+function TPgConnection.HasTable(const Name: string): Boolean;
+begin
+  Result := Select('select 1 as found from information_schema.tables ' +
+    'where table_schema = current_schema() and table_name = ?', [Name]) <> nil;
+end;
+
+function TPgConnection.Columns(const Table: string): TStringArray;
+var
+  Rows: TDataArray;
+  I: Integer;
+begin
+  Result := nil;
+  Rows := Select('select column_name as name from information_schema.columns ' +
+    'where table_schema = current_schema() and table_name = ? order by ordinal_position', [Table]);
+  SetLength(Result, Length(Rows));
+  for I := 0 to High(Rows) do
+    Result[I] := Rows[I]['name'].AsString;
+end;
+
+function TPgConnection.Driver: string;
+begin
+  Result := 'pgsql';
+end;
+
 { TTransaction }
 
 constructor TTransaction.Create(AConnection: TConnection);
@@ -968,27 +1354,56 @@ end;
 
 { DB }
 
-class function DB.Connection: TConnection;
+{ Prefix is DB_, or DB_REPORTS_ for the connection reports }
+function OpenConnection(const Prefix: string): TConnection;
 var
   Name: string;
 begin
-  if ThreadConnection = nil then
+  Name := LowerCase(Env(Prefix + 'CONNECTION', IfThen(Prefix = 'DB_', 'sqlite')));
+  if Name = 'sqlite' then
+    Result := TLiteConnection.Create(Prefix)
+  else if (Name = 'mysql') or (Name = 'mariadb') then
+    Result := TMySqlLink.Create(Prefix)
+  else if (Name = 'pgsql') or (Name = 'postgres') or (Name = 'postgresql') then
+    Result := TPgConnection.Create(Prefix)
+  else
+    raise EDatabase.CreateFmt('%sCONNECTION is "%s". It can be sqlite, mysql or pgsql.',
+      [Prefix, Name]);
+end;
+
+class function DB.Connection(const Name: string): TConnection;
+var
+  Item: TNamedConnection;
+  I: Integer;
+begin
+  if Name = '' then
   begin
-    Name := LowerCase(Env('DB_CONNECTION', 'sqlite'));
-    if Name = 'sqlite' then
-      ThreadConnection := TLiteConnection.Create
-    else if (Name = 'mysql') or (Name = 'mariadb') then
-      ThreadConnection := TMySqlLink.Create
-    else
-      raise EDatabase.CreateFmt('DB_CONNECTION is "%s". It can be sqlite or mysql.', [Name]);
+    if ThreadConnection = nil then
+      ThreadConnection := OpenConnection('DB_');
+    Exit(ThreadConnection);
   end;
-  Result := ThreadConnection;
+  if OtherConnections = nil then
+    OtherConnections := TObjectList.Create(True);
+  for I := 0 to OtherConnections.Count - 1 do
+    if TNamedConnection(OtherConnections[I]).Name = Name then
+      Exit(TNamedConnection(OtherConnections[I]).Link);
+  Result := OpenConnection('DB_' + UpperCase(Name) + '_');
+  Item := TNamedConnection.Create;
+  Item.Name := Name;
+  Item.Link := Result;
+  OtherConnections.Add(Item);
 end;
 
 class procedure DB.Disconnect;
+var
+  I: Integer;
 begin
   HeldLevel := 0;
   FreeAndNil(ThreadConnection);
+  if OtherConnections <> nil then
+    for I := 0 to OtherConnections.Count - 1 do
+      TNamedConnection(OtherConnections[I]).Link.Free;
+  FreeAndNil(OtherConnections);
 end;
 
 class function DB.Raw(const Sql: string): TRawSql;
@@ -1016,13 +1431,26 @@ begin
   Result := Connection.Execute(Sql, []);
 end;
 
-class function DB.Transaction: ITransaction;
+class function DB.Transaction(const Connection: string): ITransaction;
 begin
-  Result := TTransaction.Create(Connection);
+  Result := TTransaction.Create(DB.Connection(Connection));
 end;
 
 class procedure DB.RollbackAll;
+var
+  I: Integer;
 begin
+  if OtherConnections <> nil then
+    for I := OtherConnections.Count - 1 downto 0 do
+      with TNamedConnection(OtherConnections[I]) do
+        try
+          while Link.Level > 0 do
+            Link.Rollback;
+        except
+          { Without a clean end, the connection is not used again. }
+          Link.Free;
+          OtherConnections.Delete(I);
+        end;
   if (ThreadConnection = nil) or (ThreadConnection.Level <= HeldLevel) then Exit;
   try
     while ThreadConnection.Level > HeldLevel do
@@ -1148,13 +1576,62 @@ begin
   Result := Self;
 end;
 
+function TColumn.PgKind: string;
+begin
+  if FAutoIncrement then
+    Result := 'bigserial'
+  else if FKind = 'tinyint(1)' then
+    Result := 'boolean'
+  else if FKind = 'tinyint' then
+    Result := 'smallint'
+  else if FKind = 'datetime' then
+    Result := 'timestamp(0)'
+  else if FKind = 'time' then
+    Result := 'time(0)'
+  else if FKind = 'longtext' then
+    Result := 'text'
+  else if FKind = 'double' then
+    Result := 'double precision'
+  else if FKind = 'blob' then
+    Result := 'bytea'
+  else if FKind = 'json' then
+    Result := 'jsonb'
+  else
+    Result := FKind;
+end;
+
+function TColumn.PgDefault: string;
+begin
+  Result := FDefault;
+  if FKind = 'tinyint(1)' then
+    if FDefault = '1' then
+      Result := 'true'
+    else if FDefault = '0' then
+      Result := 'false';
+end;
+
 function TColumn.Definition(Driver: string; Adding: Boolean): string;
 begin
+  if Driver = 'pgsql' then
+  begin
+    Result := QuoteName(FName) + ' ' + PgKind + IfThen(FNullable, ' null', ' not null');
+    if FDefault <> '' then
+      Result := Result + ' default ' + PgDefault;
+    if FPrimary then
+      Result := Result + ' primary key';
+    if FReferences <> '' then
+      Result := Result + ' references ' + FReferences;
+    if (FReferences <> '') and (FOnDelete <> '') then
+      Result := Result + ' on delete ' + FOnDelete;
+    Exit;
+  end;
   Result := QuoteName(FName) + ' ';
   if FAutoIncrement and (Driver = 'sqlite') then
     Exit(Result + 'integer primary key autoincrement not null');
   if (FKind = 'json') and (Driver = 'sqlite') then
     Result := Result + 'text'
+  else if FKind = 'uuid' then
+    Result := Result + 'char(36)'
   else
     Result := Result + FKind;
   if FUnsigned and (Driver = 'mysql') then
@@ -1301,6 +1778,32 @@ begin
   Result := Add('blob', AName);
 end;
 
+function TBlueprint.Uuid(const AName: string): TColumn;
+begin
+  Result := Add('uuid', AName);
+  if AName = 'id' then
+    Result.Primary;
+end;
+
+function TBlueprint.ForeignUuid(const AName: string): TColumn;
+begin
+  Result := Add('uuid', AName);
+end;
+
+procedure TBlueprint.Morphs(const AName: string);
+begin
+  Str(AName + '_type');
+  Add('bigint', AName + '_id').Unsigned;
+  Index([AName + '_type', AName + '_id']);
+end;
+
+procedure TBlueprint.UuidMorphs(const AName: string);
+begin
+  Str(AName + '_type');
+  Uuid(AName + '_id');
+  Index([AName + '_type', AName + '_id']);
+end;
+
 function TBlueprint.ForeignId(const AName: string): TColumn;
 begin
   Result := Add('bigint', AName).Unsigned;
@@ -1409,6 +1912,19 @@ begin
       if SameText(Rows[I]['columns_of'].AsString, Columns) then
         Exit(Rows[I]['name'].AsString);
   end
+  else if Connection.Driver = 'pgsql' then
+  begin
+    Rows := Connection.Select('select i.relname as name, string_agg(a.attname, '','' order by ' +
+      'k.place) as columns_of from pg_index x join pg_class i on i.oid = x.indexrelid ' +
+      'join pg_class t on t.oid = x.indrelid ' +
+      'cross join lateral unnest(x.indkey) with ordinality as k(number, place) ' +
+      'join pg_attribute a on a.attrelid = t.oid and a.attnum = k.number ' +
+      'where t.relname = ? and t.relnamespace = current_schema()::regnamespace ' +
+      'and x.indisunique = ? and not x.indisprimary group by i.relname', [Table, Unique]);
+    for I := 0 to High(Rows) do
+      if SameText(Rows[I]['columns_of'].AsString, Columns) then
+        Exit(Rows[I]['name'].AsString);
+  end
   else
   begin
     Rows := Connection.Select('select name from pragma_index_list(?) where "unique" = ?',
@@ -1427,14 +1943,21 @@ begin
   raise EDatabase.CreateFmt('The table %s has no such index of %s.', [Table, Columns]);
 end;
 
-{ The same for a foreign key in MySQL }
+{ The same for a foreign key in MySQL and PostgreSQL }
 function ForeignOf(Connection: TConnection; const Table, Column: string): string;
 var
   Rows: TDataArray;
 begin
-  Rows := Connection.Select('select constraint_name as name from information_schema.' +
-    'key_column_usage where table_schema = database() and table_name = ? and column_name = ? ' +
-    'and referenced_table_name is not null', [Table, Column]);
+  if Connection.Driver = 'pgsql' then
+    Rows := Connection.Select('select k.constraint_name as name from information_schema.' +
+      'key_column_usage k join information_schema.table_constraints c on c.constraint_name = ' +
+      'k.constraint_name and c.table_schema = k.table_schema and c.table_name = k.table_name ' +
+      'where k.table_schema = current_schema() and k.table_name = ? and k.column_name = ? ' +
+      'and c.constraint_type = ''FOREIGN KEY''', [Table, Column])
+  else
+    Rows := Connection.Select('select constraint_name as name from information_schema.' +
+      'key_column_usage where table_schema = database() and table_name = ? and column_name = ? ' +
+      'and referenced_table_name is not null', [Table, Column]);
   if Rows = nil then
     raise EDatabase.CreateFmt('The column %s has no foreign key.', [Column]);
   Result := Rows[0]['name'].AsString;
@@ -1570,6 +2093,21 @@ begin
   raise EDatabase.CreateFmt('The table %s has no column %s.', [FName, Column]);
 end;
 
+{ PostgreSQL changes the parts of a column one by one. }
+procedure ChangePg(Connection: TConnection; const Table: string; Column: TColumn);
+var
+  Start: string;
+begin
+  Start := 'alter table ' + QuoteName(Table) + ' alter column ' + QuoteName(Column.Name) + ' ';
+  { The old default may not fit the new type. }
+  Connection.Execute(Start + 'drop default', []);
+  Connection.Execute(Start + 'type ' + Column.PgKind + ' using ' + QuoteName(Column.Name) + '::' +
+    Column.PgKind, []);
+  Connection.Execute(Start + IfThen(Column.FNullable, 'drop not null', 'set not null'), []);
+  if Column.FDefault <> '' then
+    Connection.Execute(Start + 'set default ' + Column.PgDefault, []);
+end;
+
 procedure TBlueprint.Build(Connection: TConnection);
 var
   I: Integer;
@@ -1588,6 +2126,9 @@ begin
       if Driver = 'mysql' then
         Connection.Execute('alter table ' + QuoteName(FName) + ' ' + DropsForeign +
           QuoteName(ForeignOf(Connection, FName, Key)), [])
+      else if Driver = 'pgsql' then
+        Connection.Execute('alter table ' + QuoteName(FName) + ' drop constraint ' +
+          QuoteName(ForeignOf(Connection, FName, Key)), [])
       else
         ChangeLite(Connection, Key, '');
       FCommands.Delete(I);
@@ -1598,7 +2139,8 @@ begin
   begin
     Column := TColumn(FColumns[I]);
     Foreign := '';
-    if (Column.FReferences <> '') and (Driver = 'mysql') then
+    if (Column.FReferences <> '') and ((Driver = 'mysql') or (Driver = 'pgsql') and
+      Column.FChange) then
     begin
       Foreign := 'constraint ' + IndexName([Column.FName], 'foreign') + ' foreign key (' +
         QuoteName(Column.FName) + ') references ' + Column.FReferences;
@@ -1621,6 +2163,8 @@ begin
       else if Driver = 'mysql' then
         Connection.Execute('alter table ' + QuoteName(FName) + ' modify column ' +
           Column.Definition(Driver, True), [])
+      else if Driver = 'pgsql' then
+        ChangePg(Connection, FName, Column)
       else
         ChangeLite(Connection, Column.FName, Column.Definition(Driver, False));
       if Foreign <> '' then
@@ -1630,6 +2174,9 @@ begin
       Unique([Column.FName]);
     if Column.FIndex then
       Index([Column.FName]);
+    if (Column.FComment <> '') and (Driver = 'pgsql') then
+      FCommands.Add('comment on column ' + QuoteName(FName + '.' + Column.FName) + ' is ' +
+        QuotedStr(Column.FComment));
   end;
   Key := FCommands.Values['primary'];
   if FCommands.IndexOfName('primary') >= 0 then
@@ -1670,14 +2217,21 @@ begin
   if Table = nil then Exit;
   ThreadBlueprint := nil;
   try
-    Table.Build(DB.Connection);
+    Table.Build(DB.Connection(SchemaConnection));
   finally
     Table.Free;
   end;
 end;
 
+class procedure Schema.UseConnection(const Name: string);
+begin
+  Flush;
+  SchemaConnection := Name;
+end;
+
 class procedure Schema.Discard;
 begin
+  SchemaConnection := '';
   FreeAndNil(ThreadBlueprint);
 end;
 
@@ -1705,25 +2259,26 @@ end;
 class procedure Schema.Drop(const Name: string);
 begin
   Flush;
-  DB.Statement('drop table ' + QuoteName(Name));
+  DB.Connection(SchemaConnection).Execute('drop table ' + QuoteName(Name), []);
 end;
 
 class procedure Schema.DropIfExists(const Name: string);
 begin
   Flush;
-  DB.Statement('drop table if exists ' + QuoteName(Name));
+  DB.Connection(SchemaConnection).Execute('drop table if exists ' + QuoteName(Name), []);
 end;
 
 class procedure Schema.Rename(const OldName, NewName: string);
 begin
   Flush;
-  DB.Statement('alter table ' + QuoteName(OldName) + ' rename to ' + QuoteName(NewName));
+  DB.Connection(SchemaConnection).Execute('alter table ' + QuoteName(OldName) + ' rename to ' +
+    QuoteName(NewName), []);
 end;
 
 class function Schema.HasTable(const Name: string): Boolean;
 begin
   Flush;
-  Result := DB.Connection.HasTable(Name);
+  Result := DB.Connection(SchemaConnection).HasTable(Name);
 end;
 
 class function Schema.HasColumn(const Table, Column: string): Boolean;
@@ -1731,7 +2286,7 @@ var
   Name: string;
 begin
   Flush;
-  for Name in DB.Connection.Columns(Table) do
+  for Name in DB.Connection(SchemaConnection).Columns(Table) do
     if SameText(Name, Column) then
       Exit(True);
   Result := False;
@@ -1795,7 +2350,7 @@ var
   Transaction: ITransaction;
 begin
   { MySQL ends a transaction with every change of a table. }
-  if DB.Connection.Driver = 'sqlite' then
+  if DB.Connection.Driver <> 'mysql' then
     Transaction := DB.Transaction;
   Migration := MigrationClass.Create;
   try
@@ -1804,7 +2359,7 @@ begin
         Migration.Up
       else
         Migration.Down;
-      Schema.Flush;
+      Schema.UseConnection('');
     except
       Schema.Discard;
       raise;
@@ -1899,6 +2454,13 @@ begin
     DB.Statement('pragma foreign_keys = off');
     Rows := DB.Select('select name from sqlite_master where type = ''table'' ' +
       'and name not like ''sqlite_%''');
+  end
+  else if DB.Connection.Driver = 'pgsql' then
+  begin
+    Rows := DB.Select('select tablename as name from pg_tables where schemaname = current_schema()');
+    for I := 0 to High(Rows) do
+      DB.Statement('drop table ' + QuoteName(Rows[I]['name'].AsString) + ' cascade');
+    Exit;
   end
   else
   begin
