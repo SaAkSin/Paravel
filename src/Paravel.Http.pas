@@ -1,0 +1,1318 @@
+{ Requests and responses, as the program sees them }
+unit Paravel.Http;
+
+{$mode delphi}{$H+}
+
+interface
+
+uses
+  SysUtils, Classes, Paravel.Support, Paravel.Server, Paravel.Session, Paravel.Validation;
+
+type
+  { Becomes a page with this status: Abort(404) }
+  EHttp = class(EParavel)
+  private
+    FStatus: Integer;
+    FHeaders: TData;
+  public
+    constructor Create(AStatus: Integer; const Text: string = ''); reintroduce;
+    property Status: Integer read FStatus;
+    { More headers for the answer }
+    property Headers: TData read FHeaders write FHeaders;
+  end;
+
+  { A file from a form with enctype="multipart/form-data" }
+  TUploadedFile = class(TDataObject)
+  private
+    FClientName, FContent, FContentType: string;
+    function GetSize: Int64;
+  public
+    { From what is in the file, and not from its name, as the name could lie. ''
+      when it is not known }
+    function MimeType: string;
+    { From MimeType if that is known: jpg }
+    function Extension: string;
+    { Writes it into storage/app and Dir with a new name, and returns that name
+      with Dir. 'public/...' can be reached by browsers when public/storage is a
+      link to it. }
+    function Store(const Dir: string): string;
+    function StoreAs(const Dir, Name: string): string;
+    function GetMember(const Name: string; out Value: TData): Boolean; override;
+    { As the browser says. Never use it as the name of a file. }
+    property ClientName: string read FClientName;
+    property ClientType: string read FContentType;
+    property Content: string read FContent;
+    property Size: Int64 read GetSize;
+  end;
+
+  TRequest = class(TDataObject)
+  private
+    FBody, FMethod, FPath, FQueryText, FRemoteAddress, FTarget: string;
+    FCookies, FForm, FParams, FQuery: TData;
+    FHeaders: THeaders;
+    FSession: TSession;
+    FStateless: Boolean;
+    FRoute: TObject;
+    function GetInput(const Name: string): TData;
+    function GetSession: TSession;
+    procedure ReadCookies;
+    procedure ReadBody;
+    procedure ReadMultipart(const Boundary: string);
+    function FromProxy: Boolean;
+  public
+    constructor Create(Source: TServerRequest); reintroduce;
+    destructor Destroy; override;
+    { GET, POST and so on. A form can say PUT, PATCH or DELETE with @method. }
+    function IsMethod(const Name: string): Boolean;
+    { A value from the form, the JSON or the address }
+    function Input(const Name: string; const Default: TData): TData; overload;
+    function Input(const Name: string): TData; overload;
+    { Everything }
+    function All: TData;
+    function Only(const Names: array of string): TData;
+    function Without(const Names: array of string): TData;
+    { Whether the field was sent }
+    function Has(const Name: string): Boolean;
+    { Whether there is something in it }
+    function Filled(const Name: string): Boolean;
+    { True for 1, true, on and yes. A checkbox that is not checked is not sent. }
+    function Bool(const Name: string): Boolean;
+    { A part of the path: post when the route is /posts/ and post in braces }
+    function Param(const Name: string): string;
+    function Header(const Name: string; const Default: string = ''): string;
+    function Cookie(const Name: string; const Default: string = ''): string;
+    { nil without a file }
+    function UploadedFile(const Name: string): TUploadedFile;
+    { Raises EValidation, which leads back to the form. Returns the fields with a
+      rule: Request.Validate(['title', 'required|max:255']) }
+    function Validate(const Rules: array of string): TData; overload;
+    function Validate(const Rules, Messages: array of string): TData; overload;
+    function Ip: string;
+    function UserAgent: string;
+    function IsSecure: Boolean;
+    function IsJson: Boolean;
+    { Whether the answer should be JSON }
+    function WantsJson: Boolean;
+    { http://localhost:8000 }
+    function Root: string;
+    { Without what follows the question mark }
+    function Url: string;
+    function FullUrl: string;
+    { Path with a pattern: 'admin/*' }
+    function Matches(const Pattern: string): Boolean;
+    function HasSession: Boolean;
+    function GetMember(const Name: string; out Value: TData): Boolean; override;
+    function CallMember(const Name: string; const Args: array of TData;
+      out Value: TData): Boolean; override;
+    property Method: string read FMethod;
+    { /posts/5 }
+    property Path: string read FPath;
+    property Query: TData read FQuery;
+    { The body as it came }
+    property Body: string read FBody;
+    property Headers: THeaders read FHeaders;
+    property Cookies: TData read FCookies;
+    property Params: TData read FParams write FParams;
+    property Session: TSession read GetSession;
+    { Set for routes with the middleware api }
+    property Stateless: Boolean read FStateless write FStateless;
+    { The TRoute, or nil }
+    property Route: TObject read FRoute write FRoute;
+    { Request['title'] is Request.Input('title'). }
+    property Values[const Name: string]: TData read GetInput; default;
+  end;
+
+  TResponse = class(TDataObject)
+  private
+    FStatus: Integer;
+    FContent, FFileName, FView: string;
+    FData: TData;
+    FHeaders: THeaders;
+    FFileStart, FFileSize: Int64;
+  public
+    constructor Create; override;
+    destructor Destroy; override;
+    function WithStatus(Value: Integer): TResponse;
+    function WithHeader(const Name, Value: string): TResponse;
+    function WithType(const Value: string): TResponse;
+    { Zero minutes: until the browser is closed }
+    function WithCookie(const Name, Value: string; Minutes: Integer = 0): TResponse;
+    function WithoutCookie(const Name: string): TResponse;
+    { A variable for the view }
+    function WithData(const Name: string; const Value: TData): TResponse;
+    { A value for the next request: session('status') }
+    function WithFlash(const Name: string; const Value: TData): TResponse;
+    { What the user has written, for old() in the next request }
+    function WithInput: TResponse;
+    { Messages for $errors and @error in the next request }
+    function WithErrors(const Errors: TData): TResponse;
+    { Renders the view }
+    procedure Prepare;
+    procedure SendTo(Reply: TServerReply);
+    property Status: Integer read FStatus write FStatus;
+    property Content: string read FContent write FContent;
+    property Headers: THeaders read FHeaders;
+    { '' for other responses }
+    property ViewName: string read FView;
+    property FileName: string read FFileName;
+  end;
+
+{ resources/views/posts/index.blade.html, with names and values in turn:
+  View('posts.index', ['posts', Posts]) }
+function View(const Name: string): TResponse; overload;
+function View(const Name: string; const Data: array of TData): TResponse; overload;
+function Json(const Data: TData; Status: Integer = 200): TResponse;
+function HtmlText(const Text: string; Status: Integer = 200): TResponse;
+function PlainText(const Text: string; Status: Integer = 200): TResponse;
+function NoContent: TResponse;
+function Redirect(const Url: string; Status: Integer = 302): TResponse;
+{ To the page that this request came from }
+function Back(const Default: string = '/'): TResponse;
+{ Shows a file in the browser }
+function SendFile(const FileName: string): TResponse;
+{ Saves it with this name }
+function Download(const FileName: string; const Name: string = ''): TResponse;
+procedure Abort(Status: Integer; const Text: string = '');
+
+{ The request of this thread, or nil }
+function CurrentRequest: TRequest;
+procedure SetCurrentRequest(Value: TRequest);
+
+{ /posts -> http://localhost:8000/posts }
+function FullAddress(const Path: string): string;
+{ a=1&b[]=2&c[d]=3 }
+function ParseForm(const Text: string): TData;
+function ContentTypeOf(const FileName: string): string;
+{ The last part of the path in the address, for the links of TPaginator }
+function AddressWith(const Name, Value: string): string;
+
+implementation
+
+uses
+  StrUtils, DateUtils, Math, Paravel.View, Paravel.Model;
+
+threadvar
+  Current: TRequest;
+
+const
+  { More fields than this are an attack. }
+  MaxFields = 1000;
+
+type
+  TKnownType = record
+    Extension, ContentType: string;
+  end;
+
+const
+  KnownTypes: array[0..37] of TKnownType = (
+    (Extension: 'html'; ContentType: 'text/html; charset=utf-8'),
+    (Extension: 'htm'; ContentType: 'text/html; charset=utf-8'),
+    (Extension: 'css'; ContentType: 'text/css; charset=utf-8'),
+    (Extension: 'js'; ContentType: 'text/javascript; charset=utf-8'),
+    (Extension: 'mjs'; ContentType: 'text/javascript; charset=utf-8'),
+    (Extension: 'json'; ContentType: 'application/json'),
+    (Extension: 'map'; ContentType: 'application/json'),
+    (Extension: 'txt'; ContentType: 'text/plain; charset=utf-8'),
+    (Extension: 'md'; ContentType: 'text/plain; charset=utf-8'),
+    (Extension: 'csv'; ContentType: 'text/csv; charset=utf-8'),
+    (Extension: 'xml'; ContentType: 'application/xml'),
+    (Extension: 'webmanifest'; ContentType: 'application/manifest+json'),
+    (Extension: 'svg'; ContentType: 'image/svg+xml'),
+    (Extension: 'png'; ContentType: 'image/png'),
+    (Extension: 'jpg'; ContentType: 'image/jpeg'),
+    (Extension: 'jpeg'; ContentType: 'image/jpeg'),
+    (Extension: 'gif'; ContentType: 'image/gif'),
+    (Extension: 'webp'; ContentType: 'image/webp'),
+    (Extension: 'avif'; ContentType: 'image/avif'),
+    (Extension: 'bmp'; ContentType: 'image/bmp'),
+    (Extension: 'ico'; ContentType: 'image/x-icon'),
+    (Extension: 'woff'; ContentType: 'font/woff'),
+    (Extension: 'woff2'; ContentType: 'font/woff2'),
+    (Extension: 'ttf'; ContentType: 'font/ttf'),
+    (Extension: 'otf'; ContentType: 'font/otf'),
+    (Extension: 'mp3'; ContentType: 'audio/mpeg'),
+    (Extension: 'wav'; ContentType: 'audio/wav'),
+    (Extension: 'ogg'; ContentType: 'audio/ogg'),
+    (Extension: 'mp4'; ContentType: 'video/mp4'),
+    (Extension: 'webm'; ContentType: 'video/webm'),
+    (Extension: 'mov'; ContentType: 'video/quicktime'),
+    (Extension: 'pdf'; ContentType: 'application/pdf'),
+    (Extension: 'zip'; ContentType: 'application/zip'),
+    (Extension: 'gz'; ContentType: 'application/gzip'),
+    (Extension: 'wasm'; ContentType: 'application/wasm'),
+    (Extension: 'docx';
+      ContentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    (Extension: 'xlsx';
+      ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    (Extension: 'pptx';
+      ContentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
+
+function ContentTypeOf(const FileName: string): string;
+var
+  Extension: string;
+  I: Integer;
+begin
+  Extension := LowerCase(Copy(ExtractFileExt(FileName), 2, MaxInt));
+  for I := 0 to High(KnownTypes) do
+    if KnownTypes[I].Extension = Extension then
+      Exit(KnownTypes[I].ContentType);
+  Result := 'application/octet-stream';
+end;
+
+function CurrentRequest: TRequest;
+begin
+  Result := Current;
+end;
+
+procedure SetCurrentRequest(Value: TRequest);
+begin
+  Current := Value;
+end;
+
+{ EHttp }
+
+constructor EHttp.Create(AStatus: Integer; const Text: string);
+begin
+  if Text = '' then
+    inherited Create(StatusText(AStatus))
+  else
+    inherited Create(Text);
+  FStatus := AStatus;
+  FHeaders := TData.Map;
+end;
+
+procedure Abort(Status: Integer; const Text: string);
+begin
+  raise EHttp.Create(Status, Text);
+end;
+
+{ TUploadedFile }
+
+function TUploadedFile.GetSize: Int64;
+begin
+  Result := Length(FContent);
+end;
+
+function TUploadedFile.MimeType: string;
+begin
+  Result := '';
+  if StartsWith(#$FF#$D8#$FF, FContent) then
+    Result := 'image/jpeg'
+  else if StartsWith(#$89'PNG'#13#10#$1A#10, FContent) then
+    Result := 'image/png'
+  else if StartsWith('GIF87a', FContent) or StartsWith('GIF89a', FContent) then
+    Result := 'image/gif'
+  else if StartsWith('RIFF', FContent) and (Copy(FContent, 9, 4) = 'WEBP') then
+    Result := 'image/webp'
+  else if StartsWith('BM', FContent) and (Size > 54) then
+    Result := 'image/bmp'
+  else if StartsWith('%PDF-', FContent) then
+    Result := 'application/pdf'
+  else if StartsWith('PK'#3#4, FContent) then
+  begin
+    { Office files are zip files as well. }
+    Result := ContentTypeOf(FClientName);
+    if not StartsWith('application/vnd.openxml', Result) then
+      Result := 'application/zip';
+  end;
+end;
+
+function TUploadedFile.Extension: string;
+var
+  Kind, Name: string;
+  I: Integer;
+begin
+  Kind := MimeType;
+  if Kind = 'image/jpeg' then
+    Exit('jpg');
+  if Kind <> '' then
+    for I := 0 to High(KnownTypes) do
+      if KnownTypes[I].ContentType = Kind then
+        Exit(KnownTypes[I].Extension);
+  { For others, the name is all there is. But it must not say that a text is a
+    picture. }
+  Result := '';
+  Name := LowerCase(Copy(ExtractFileExt(FClientName), 2, MaxInt));
+  Kind := ContentTypeOf(FClientName);
+  if StartsWith('image/', Kind) and (Name <> 'svg') or (Kind = 'application/pdf') or
+    (Length(Name) > 10) then Exit;
+  for I := 1 to Length(Name) do
+    if not (Name[I] in ['a'..'z', '0'..'9']) then Exit;
+  Result := Name;
+end;
+
+function TUploadedFile.Store(const Dir: string): string;
+var
+  Name: string;
+begin
+  Name := RandomToken(20);
+  if Extension <> '' then
+    Name := Name + '.' + Extension;
+  Result := StoreAs(Dir, Name);
+end;
+
+function TUploadedFile.StoreAs(const Dir, Name: string): string;
+begin
+  Result := Name;
+  if Dir <> '' then
+    Result := ExcludeTrailingPathDelimiter(Dir) + '/' + Name;
+  if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) then
+    raise EParavel.CreateFmt('A file cannot be stored as "%s".', [Result]);
+  ForceDirectories(ExtractFileDir(BasePath('storage/app/' + Result)));
+  WriteFileText(BasePath('storage/app/' + Result), FContent);
+end;
+
+function TUploadedFile.GetMember(const Name: string; out Value: TData): Boolean;
+begin
+  Result := True;
+  if Name = 'size' then
+    Value := Size
+  else if Name = 'extension' then
+    Value := Extension
+  else if Name = 'name' then
+    Value := FClientName
+  else
+    Result := inherited GetMember(Name, Value);
+end;
+
+{ Forms }
+
+{ Puts a value where "user[tags][]" says. }
+procedure PutField(var Target: TData; const Name: string; const Value: TData);
+
+  procedure Put(var Holder: TData; const Rest: string);
+  var
+    Stop: Integer;
+    Key: string;
+    Inner: TData;
+  begin
+    { Rest begins with a bracket. }
+    Stop := Pos(']', Rest);
+    Key := Copy(Rest, 2, Stop - 2);
+    if Key = '' then
+      Key := IntToStr(Holder.Count);
+    if Copy(Rest, Stop + 1, 1) <> '[' then
+      Inner := Value
+    else
+    begin
+      Inner := Holder[Key].Copy;
+      if not (Inner.Kind in [dkList, dkMap]) then
+        Inner := TData.List;
+      Put(Inner, Copy(Rest, Stop + 1, MaxInt));
+    end;
+    if Holder.Has(Key) then
+      Holder[Key] := Inner
+    else if (Holder.Kind = dkList) and (Key = IntToStr(Holder.Count)) then
+      Holder.Add(Inner)
+    else if Holder.Kind = dkList then
+      Holder.Add(Key, Inner)
+    else
+      Holder[Key] := Inner;
+  end;
+
+var
+  Bracket, I, Depth: Integer;
+  Holder: TData;
+  First: string;
+begin
+  Bracket := Pos('[', Name);
+  Depth := 0;
+  for I := 1 to Length(Name) do
+    if Name[I] = '[' then
+      Inc(Depth);
+  if (Bracket < 2) or (Name[Length(Name)] <> ']') or (Depth > 8) then
+  begin
+    if Name <> '' then
+      Target[Name] := Value;
+    Exit;
+  end;
+  First := Copy(Name, 1, Bracket - 1);
+  Holder := Target[First].Copy;
+  if not (Holder.Kind in [dkList, dkMap]) then
+    Holder := TData.List;
+  Put(Holder, Copy(Name, Bracket, MaxInt));
+  Target[First] := Holder;
+end;
+
+{ Spaces around a text are nearly always a mistake, but not in a password. An
+  empty field is NULL. }
+function CleanField(const Name, Text: string): TData;
+var
+  S: string;
+begin
+  if not IsUtf8(Text) then
+    raise EHttp.Create(400, 'The input is not valid UTF-8.');
+  S := Text;
+  if Pos('password', LowerCase(Name)) = 0 then
+    S := Trim(S);
+  if S = '' then
+    Result := TData.Null
+  else
+    Result := S;
+end;
+
+function ParseForm(const Text: string): TData;
+var
+  Start, Stop, Equal, Count: Integer;
+  Part, Name: string;
+begin
+  Result := TData.Map;
+  Start := 1;
+  Count := 0;
+  while Start <= Length(Text) do
+  begin
+    Stop := PosEx('&', Text, Start);
+    if Stop = 0 then
+      Stop := Length(Text) + 1;
+    Part := Copy(Text, Start, Stop - Start);
+    Start := Stop + 1;
+    if Part = '' then Continue;
+    Inc(Count);
+    if Count > MaxFields then
+      raise EHttp.Create(400, 'The form has too many fields.');
+    Equal := Pos('=', Part);
+    if Equal = 0 then
+      Equal := Length(Part) + 1;
+    Name := UrlDecode(Copy(Part, 1, Equal - 1), True);
+    PutField(Result, Name, CleanField(Name, UrlDecode(Copy(Part, Equal + 1, MaxInt), True)));
+  end;
+end;
+
+{ TRequest }
+
+constructor TRequest.Create(Source: TServerRequest);
+var
+  Mark: Integer;
+  Spoofed: string;
+begin
+  inherited Create;
+  FHeaders := THeaders.Create;
+  FHeaders.Assign(Source.Headers);
+  FMethod := Source.Method;
+  FTarget := Source.Target;
+  FBody := Source.Body;
+  FRemoteAddress := Source.RemoteAddress;
+  FParams := TData.Map;
+  FForm := TData.Map;
+  FQuery := TData.Map;
+  FCookies := TData.Map;
+  Mark := Pos('?', FTarget);
+  if Mark = 0 then
+    FPath := FTarget
+  else
+  begin
+    FPath := Copy(FTarget, 1, Mark - 1);
+    FQueryText := Copy(FTarget, Mark + 1, MaxInt);
+  end;
+  { The parts of the path are decoded one by one later, so that %2F is not taken
+    for a slash. }
+  if not IsUtf8(UrlDecode(FPath)) or (Pos(#0, UrlDecode(FPath)) > 0) then
+    raise EHttp.Create(400);
+  FQuery := ParseForm(FQueryText);
+  ReadCookies;
+  if FBody <> '' then
+    ReadBody;
+  if FMethod = 'POST' then
+  begin
+    Spoofed := UpperCase(FForm['_method'].AsString);
+    if Spoofed = '' then
+      Spoofed := UpperCase(Header('X-HTTP-Method-Override'));
+    if (Spoofed = 'PUT') or (Spoofed = 'PATCH') or (Spoofed = 'DELETE') then
+      FMethod := Spoofed;
+  end;
+end;
+
+destructor TRequest.Destroy;
+begin
+  if Current = Self then
+    Current := nil;
+  FSession.Free;
+  FHeaders.Free;
+  inherited Destroy;
+end;
+
+procedure TRequest.ReadCookies;
+var
+  Parts: TStringArray;
+  I, Equal: Integer;
+  Name: string;
+begin
+  Parts := SplitText(Header('Cookie'), ';');
+  for I := 0 to High(Parts) do
+  begin
+    Equal := Pos('=', Parts[I]);
+    if Equal < 2 then Continue;
+    Name := Trim(Copy(Parts[I], 1, Equal - 1));
+    { The first one is the one for the longest path. }
+    if (Name <> '') and not FCookies.Has(Name) then
+      FCookies[Name] := UrlDecode(Trim(Copy(Parts[I], Equal + 1, MaxInt)));
+  end;
+end;
+
+procedure TRequest.ReadBody;
+var
+  Kind, Boundary: string;
+  At: Integer;
+  Data: TData;
+begin
+  Kind := Header('Content-Type');
+  if StartsWith('multipart/form-data', LowerCase(Kind)) then
+  begin
+    At := Pos('boundary=', LowerCase(Kind));
+    if At = 0 then
+      raise EHttp.Create(400);
+    Boundary := Copy(Kind, At + 9, MaxInt);
+    if Pos(';', Boundary) > 0 then
+      Boundary := Copy(Boundary, 1, Pos(';', Boundary) - 1);
+    Boundary := AnsiDequotedStr(Trim(Boundary), '"');
+    if (Boundary = '') or (Length(Boundary) > 200) then
+      raise EHttp.Create(400);
+    ReadMultipart(Boundary);
+  end
+  else if IsJson then
+  begin
+    try
+      Data := ParseJson(FBody);
+    except
+      on E: EParavel do raise EHttp.Create(400, E.Message);
+    end;
+    if Data.Kind = dkMap then
+      FForm := Data
+    else if Data.Kind = dkList then
+      FForm := Data;
+  end
+  else if StartsWith('application/x-www-form-urlencoded', LowerCase(Kind)) then
+    FForm := ParseForm(FBody);
+end;
+
+{ name of: form-data; name="a"; filename="b.txt" }
+function HeaderPart(const Text, Name: string; out Value: string): Boolean;
+var
+  At: Integer;
+begin
+  Value := '';
+  At := 1;
+  repeat
+    At := PosEx(LowerCase(Name) + '="', LowerCase(Text), At);
+    Result := At > 0;
+    if not Result then Exit;
+    { "filename" ends with "name". }
+    if (At = 1) or (Text[At - 1] in [' ', ';', #9]) then Break;
+    Inc(At);
+  until False;
+  Inc(At, Length(Name) + 2);
+  while (At <= Length(Text)) and (Text[At] <> '"') do
+  begin
+    if (Text[At] = '\') and (At < Length(Text)) and (Text[At + 1] in ['"', '\']) then
+      Inc(At);
+    Value := Value + Text[At];
+    Inc(At);
+  end;
+  { Browsers write quotes and line breaks this way. }
+  Value := StringReplace(Value, '%22', '"', [rfReplaceAll]);
+end;
+
+procedure TRequest.ReadMultipart(const Boundary: string);
+var
+  Start, Stop, HeadEnd, Count, I: Integer;
+  Mark, Name, FileName, Line, Disposition, Kind: string;
+  Lines: TStringArray;
+  Item: TUploadedFile;
+begin
+  Mark := '--' + Boundary;
+  Start := Pos(Mark, FBody);
+  Count := 0;
+  while Start > 0 do
+  begin
+    Inc(Start, Length(Mark));
+    if Copy(FBody, Start, 2) <> #13#10 then Exit;
+    Inc(Start, 2);
+    HeadEnd := PosEx(#13#10#13#10, FBody, Start);
+    Stop := PosEx(#13#10 + Mark, FBody, Start);
+    if (HeadEnd = 0) or (Stop = 0) or (HeadEnd > Stop) then
+      raise EHttp.Create(400, 'The form is not complete.');
+    Inc(Count);
+    if Count > MaxFields then
+      raise EHttp.Create(400, 'The form has too many fields.');
+    Disposition := '';
+    Kind := '';
+    Lines := SplitText(Copy(FBody, Start, HeadEnd - Start), #10);
+    for I := 0 to High(Lines) do
+    begin
+      Line := Trim(Lines[I]);
+      if StartsWith('content-disposition:', LowerCase(Line)) then
+        Disposition := Trim(Copy(Line, 21, MaxInt))
+      else if StartsWith('content-type:', LowerCase(Line)) then
+        Kind := Trim(Copy(Line, 14, MaxInt));
+    end;
+    Inc(HeadEnd, 4);
+    if HeaderPart(Disposition, 'name', Name) and (Name <> '') then
+      if HeaderPart(Disposition, 'filename', FileName) then
+      begin
+        { Without a file, the browser sends an empty name. }
+        if FileName <> '' then
+        begin
+          Item := TUploadedFile.Create;
+          Item.FClientName := FileName;
+          Item.FContentType := Kind;
+          Item.FContent := Copy(FBody, HeadEnd, Stop - HeadEnd);
+          PutField(FForm, Name, Item);
+        end;
+      end
+      else
+        PutField(FForm, Name, CleanField(Name, Copy(FBody, HeadEnd, Stop - HeadEnd)));
+    Start := Stop + 2;
+  end;
+end;
+
+function TRequest.GetSession: TSession;
+begin
+  if FStateless then
+    raise EParavel.Create('Routes with the middleware api have no session.');
+  if FSession = nil then
+    FSession := TSession.Create(Cookie(Env('SESSION_COOKIE', 'paravel_session')));
+  Result := FSession;
+end;
+
+function TRequest.HasSession: Boolean;
+begin
+  Result := FSession <> nil;
+end;
+
+function TRequest.IsMethod(const Name: string): Boolean;
+begin
+  Result := SameText(FMethod, Name);
+end;
+
+function TRequest.Input(const Name: string; const Default: TData): TData;
+begin
+  Result := FForm.Get(Name);
+  if Result.IsNull and not FForm.Has(Name) then
+    Result := FQuery.Get(Name);
+  if Result.IsNull then
+    Result := Default;
+end;
+
+function TRequest.Input(const Name: string): TData;
+begin
+  Result := Input(Name, TData.Null);
+end;
+
+function TRequest.GetInput(const Name: string): TData;
+begin
+  Result := Input(Name, TData.Null);
+end;
+
+function TRequest.All: TData;
+var
+  I: Integer;
+begin
+  if FForm.Kind = dkList then
+    Exit(FForm);
+  Result := FQuery.Copy;
+  for I := 0 to FForm.Count - 1 do
+    Result[FForm.KeyAt(I)] := FForm.At(I);
+end;
+
+function TRequest.Only(const Names: array of string): TData;
+var
+  I: Integer;
+begin
+  Result := TData.Map;
+  for I := 0 to High(Names) do
+    if Has(Names[I]) then
+      Result[Names[I]] := Input(Names[I]);
+end;
+
+function TRequest.Without(const Names: array of string): TData;
+var
+  I: Integer;
+begin
+  Result := All.Copy;
+  for I := 0 to High(Names) do
+    Result.Remove(Names[I]);
+end;
+
+function TRequest.Has(const Name: string): Boolean;
+begin
+  Result := FForm.Has(Name) or FQuery.Has(Name) or not Input(Name).IsNull;
+end;
+
+function TRequest.Filled(const Name: string): Boolean;
+begin
+  Result := not Input(Name).IsNull and ((Input(Name).Kind = dkObject) or
+    (Input(Name).AsString <> ''));
+end;
+
+function TRequest.Bool(const Name: string): Boolean;
+var
+  Text: string;
+begin
+  if Input(Name).Kind = dkBoolean then
+    Exit(Input(Name).AsBoolean);
+  Text := LowerCase(Input(Name).AsString);
+  Result := (Text = '1') or (Text = 'true') or (Text = 'on') or (Text = 'yes');
+end;
+
+function TRequest.Param(const Name: string): string;
+begin
+  Result := FParams[Name].AsString;
+end;
+
+function TRequest.Header(const Name, Default: string): string;
+begin
+  Result := FHeaders[Name];
+  if Result = '' then
+    Result := Default;
+end;
+
+function TRequest.Cookie(const Name, Default: string): string;
+begin
+  Result := FCookies[Name].AsString;
+  if Result = '' then
+    Result := Default;
+end;
+
+function TRequest.UploadedFile(const Name: string): TUploadedFile;
+var
+  Value: TData;
+begin
+  Result := nil;
+  Value := FForm.Get(Name);
+  if (Value.Kind = dkObject) and (Value.AsObject is TUploadedFile) then
+    Result := TUploadedFile(Value.AsObject);
+end;
+
+function TRequest.Validate(const Rules: array of string): TData;
+begin
+  Result := ValidateData(All, Rules, []);
+end;
+
+function TRequest.Validate(const Rules, Messages: array of string): TData;
+begin
+  Result := ValidateData(All, Rules, Messages);
+end;
+
+{ Anybody can send X-Forwarded-For. It only counts from the proxies that .env
+  names. }
+function TRequest.FromProxy: Boolean;
+var
+  Names: TStringArray;
+  I: Integer;
+begin
+  Result := False;
+  Names := SplitText(Env('TRUSTED_PROXIES'), ',');
+  for I := 0 to High(Names) do
+    if (Trim(Names[I]) = '*') or (Trim(Names[I]) <> '') and (Trim(Names[I]) = FRemoteAddress) then
+      Exit(True);
+end;
+
+function TRequest.Ip: string;
+var
+  Names: TStringArray;
+begin
+  Result := FRemoteAddress;
+  if FromProxy and (Header('X-Forwarded-For') <> '') then
+  begin
+    { The proxy adds the address that it has seen at the end. }
+    Names := SplitText(Header('X-Forwarded-For'), ',');
+    Result := Trim(Names[High(Names)]);
+  end;
+end;
+
+function TRequest.UserAgent: string;
+begin
+  Result := Header('User-Agent');
+end;
+
+function TRequest.IsSecure: Boolean;
+begin
+  Result := FromProxy and SameText(Header('X-Forwarded-Proto'), 'https');
+end;
+
+function TRequest.IsJson: Boolean;
+var
+  Kind: string;
+begin
+  Kind := LowerCase(Header('Content-Type'));
+  Result := (Pos('/json', Kind) > 0) or (Pos('+json', Kind) > 0);
+end;
+
+function TRequest.WantsJson: Boolean;
+var
+  First: string;
+begin
+  First := LowerCase(Header('Accept'));
+  if Pos(',', First) > 0 then
+    First := Copy(First, 1, Pos(',', First) - 1);
+  Result := FStateless or (Pos('/json', First) > 0) or (Pos('+json', First) > 0) or
+    SameText(Header('X-Requested-With'), 'XMLHttpRequest') and ((First = '') or
+    (Pos('*/*', First) > 0));
+end;
+
+function TRequest.Root: string;
+var
+  Host: string;
+  I: Integer;
+begin
+  Host := Header('Host');
+  if FromProxy and (Header('X-Forwarded-Host') <> '') then
+    Host := Header('X-Forwarded-Host');
+  { It goes into links. }
+  for I := 1 to Length(Host) do
+    if not (Host[I] in ['a'..'z', 'A'..'Z', '0'..'9', '-', '.', ':', '[', ']', '_']) then
+      raise EHttp.Create(400);
+  if Host = '' then
+    Exit(ExcludeTrailingPathDelimiter(Env('APP_URL', 'http://localhost')));
+  Result := 'http://' + Host;
+  if IsSecure then
+    Result := 'https://' + Host;
+end;
+
+function TRequest.Url: string;
+begin
+  Result := Root + FPath;
+end;
+
+function TRequest.FullUrl: string;
+begin
+  Result := Root + FTarget;
+end;
+
+function TRequest.Matches(const Pattern: string): Boolean;
+var
+  Text: string;
+begin
+  Text := UrlDecode(FPath);
+  if Length(Text) > 1 then
+    Delete(Text, 1, 1);
+  Result := MatchesPattern(Pattern, Text);
+end;
+
+function TRequest.GetMember(const Name: string; out Value: TData): Boolean;
+begin
+  Result := Has(Name);
+  Value := Input(Name);
+end;
+
+{ For views: $request->path() }
+function TRequest.CallMember(const Name: string; const Args: array of TData;
+  out Value: TData): Boolean;
+begin
+  Result := True;
+  if (Name = 'path') and (Length(Args) = 0) then
+    Value := UrlDecode(FPath)
+  else if (Name = 'url') and (Length(Args) = 0) then
+    Value := Url
+  else if (Name = 'fullUrl') and (Length(Args) = 0) then
+    Value := FullUrl
+  else if (Name = 'method') and (Length(Args) = 0) then
+    Value := FMethod
+  else if (Name = 'is') and (Length(Args) = 1) then
+    Value := Matches(Args[0].AsString)
+  else if (Name = 'has') and (Length(Args) = 1) then
+    Value := Has(Args[0].AsString)
+  else if (Name = 'input') and (Length(Args) = 1) then
+    Value := Input(Args[0].AsString)
+  else if (Name = 'input') and (Length(Args) = 2) then
+    Value := Input(Args[0].AsString, Args[1])
+  else
+    Result := inherited CallMember(Name, Args, Value);
+end;
+
+{ TResponse }
+
+constructor TResponse.Create;
+begin
+  inherited Create;
+  FStatus := 200;
+  FHeaders := THeaders.Create;
+  FData := TData.Map;
+end;
+
+destructor TResponse.Destroy;
+begin
+  FHeaders.Free;
+  inherited Destroy;
+end;
+
+function TResponse.WithStatus(Value: Integer): TResponse;
+begin
+  FStatus := Value;
+  Result := Self;
+end;
+
+function TResponse.WithHeader(const Name, Value: string): TResponse;
+begin
+  FHeaders[Name] := Value;
+  Result := Self;
+end;
+
+function TResponse.WithType(const Value: string): TResponse;
+begin
+  Result := WithHeader('Content-Type', Value);
+end;
+
+function TResponse.WithCookie(const Name, Value: string; Minutes: Integer): TResponse;
+var
+  Text: string;
+begin
+  Text := Name + '=' + UrlEncode(Value) + '; Path=/; HttpOnly; SameSite=Lax';
+  if Minutes <> 0 then
+    Text := Text + '; Max-Age=' + IntToStr(Max(Minutes, 0) * 60) + '; Expires=' +
+      HttpDate(IncMinute(Now, Minutes));
+  if (Current <> nil) and Current.IsSecure then
+    Text := Text + '; Secure';
+  FHeaders.Add('Set-Cookie', Text);
+  Result := Self;
+end;
+
+function TResponse.WithoutCookie(const Name: string): TResponse;
+begin
+  Result := WithCookie(Name, '', -60 * 24 * 365);
+end;
+
+function TResponse.WithData(const Name: string; const Value: TData): TResponse;
+begin
+  FData[Name] := Value;
+  Result := Self;
+end;
+
+function TResponse.WithFlash(const Name: string; const Value: TData): TResponse;
+begin
+  Current.Session.Flash(Name, Value);
+  Result := Self;
+end;
+
+function TResponse.WithInput: TResponse;
+var
+  Old, Source: TData;
+  I: Integer;
+begin
+  Source := Current.All;
+  Old := TData.Map;
+  { No passwords and no files }
+  for I := 0 to Source.Count - 1 do
+    if (Pos('password', LowerCase(Source.KeyAt(I))) = 0) and (Source.At(I).Kind <> dkObject) and
+      (Copy(Source.KeyAt(I), 1, 1) <> '_') then
+      Old[Source.KeyAt(I)] := Source.At(I);
+  Current.Session.Flash('_old_input', Old);
+  Result := Self;
+end;
+
+function TResponse.WithErrors(const Errors: TData): TResponse;
+var
+  Bag: TErrorBag;
+begin
+  Bag := TErrorBag.Create;
+  Bag.AddAll(Errors);
+  Current.Session.Flash('errors', Bag.Messages);
+  Result := Self;
+end;
+
+procedure TResponse.Prepare;
+var
+  Errors: TErrorBag;
+begin
+  if FView = '' then Exit;
+  if Current <> nil then
+  begin
+    Errors := TErrorBag.Create;
+    { A browser without a cookie has no messages, and needs no session for it. }
+    if not Current.FStateless and (Current.HasSession or
+      (Current.Cookie(Env('SESSION_COOKIE', 'paravel_session')) <> '')) then
+      Errors.AddAll(Current.Session['errors']);
+    ShareRequest('errors', Errors);
+    ShareRequest('request', Current);
+  end;
+  FContent := RenderView(FView, FData);
+  FView := '';
+end;
+
+procedure TResponse.SendTo(Reply: TServerReply);
+begin
+  Reply.Status := FStatus;
+  Reply.Headers.Assign(FHeaders);
+  Reply.Body := FContent;
+  Reply.FileName := FFileName;
+  Reply.FileStart := FFileStart;
+  Reply.FileSize := FFileSize;
+end;
+
+{ Making them }
+
+function View(const Name: string): TResponse;
+begin
+  Result := View(Name, []);
+end;
+
+function View(const Name: string; const Data: array of TData): TResponse;
+begin
+  Result := HtmlText('');
+  Result.FView := Name;
+  Result.FData := Pairs(Data);
+end;
+
+function Json(const Data: TData; Status: Integer): TResponse;
+begin
+  Result := TResponse.Create;
+  Result.Status := Status;
+  Result.WithType('application/json');
+  Result.Content := ToJson(Data);
+end;
+
+function HtmlText(const Text: string; Status: Integer): TResponse;
+begin
+  Result := TResponse.Create;
+  Result.Status := Status;
+  Result.WithType('text/html; charset=utf-8');
+  Result.Content := Text;
+end;
+
+function PlainText(const Text: string; Status: Integer): TResponse;
+begin
+  Result := HtmlText(Text, Status);
+  Result.WithType('text/plain; charset=utf-8');
+end;
+
+function NoContent: TResponse;
+begin
+  Result := TResponse.Create;
+  Result.Status := 204;
+end;
+
+function Redirect(const Url: string; Status: Integer): TResponse;
+var
+  Address: string;
+begin
+  Address := FullAddress(Url);
+  Result := HtmlText('<!DOCTYPE html><meta charset="utf-8"><title>Redirect</title>' +
+    '<a href="' + EscapeHtml(Address) + '">' + EscapeHtml(Address) + '</a>', Status);
+  Result.WithHeader('Location', Address);
+end;
+
+function Back(const Default: string): TResponse;
+var
+  From: string;
+begin
+  From := '';
+  if Current <> nil then
+    From := Current.Header('Referer');
+  { Only within this site }
+  if (From <> '') and ((From = Current.Root) or StartsWith(Current.Root + '/', From)) then
+    Result := Redirect(From)
+  else
+    Result := Redirect(Default);
+end;
+
+{ bytes=0-499 }
+function ReadRange(const Text: string; Size: Int64; out Start, Stop: Int64): Boolean;
+var
+  Dash: Integer;
+  First, Last: string;
+begin
+  Result := StartsWith('bytes=', Text) and (Pos(',', Text) = 0);
+  if not Result then Exit;
+  Dash := Pos('-', Text);
+  First := Trim(Copy(Text, 7, Dash - 7));
+  Last := Trim(Copy(Text, Dash + 1, MaxInt));
+  Result := Dash > 0;
+  if First = '' then
+  begin
+    { The last bytes }
+    Start := Max(Size - StrToInt64Def(Last, 0), 0);
+    Stop := Size - 1;
+  end
+  else
+  begin
+    Start := StrToInt64Def(First, -1);
+    Stop := Min(StrToInt64Def(Last, Size - 1), Size - 1);
+  end;
+  Result := Result and (Start >= 0);
+end;
+
+function SendFile(const FileName: string): TResponse;
+var
+  Search: TSearchRec;
+  Time, Known: TDateTime;
+  Start, Stop: Int64;
+  Tag: string;
+begin
+  if (FindFirst(FileName, 0, Search) <> 0) or (Search.Attr and faDirectory <> 0) then
+  begin
+    FindClose(Search);
+    raise EHttp.Create(404);
+  end;
+  Time := Search.TimeStamp;
+  Result := TResponse.Create;
+  Result.WithType(ContentTypeOf(FileName));
+  Result.FFileName := FileName;
+  Result.FFileSize := Search.Size;
+  FindClose(Search);
+  Tag := '"' + LowerCase(IntToHex(DateTimeToUnix(Time, False), 8) + '-' +
+    IntToHex(Result.FFileSize, 1)) + '"';
+  Result.WithHeader('ETag', Tag);
+  Result.WithHeader('Last-Modified', HttpDate(Time));
+  Result.WithHeader('Accept-Ranges', 'bytes');
+  Result.WithHeader('X-Content-Type-Options', 'nosniff');
+  if Current = nil then Exit;
+  { The browser may have it already. }
+  if (Current.Header('If-None-Match') = Tag) or (Current.Header('If-None-Match') = '') and
+    TryParseHttpDate(Current.Header('If-Modified-Since'), Known) and
+    (DateTimeToUnix(Time) <= DateTimeToUnix(Known)) then
+  begin
+    Result.Status := 304;
+    Result.FFileName := '';
+    Exit;
+  end;
+  if (Current.Header('Range') <> '') and ((Current.Header('If-Range') = '') or
+    (Current.Header('If-Range') = Tag)) and
+    ReadRange(Current.Header('Range'), Result.FFileSize, Start, Stop) then
+  begin
+    if (Start >= Result.FFileSize) or (Stop < Start) then
+    begin
+      Result.WithHeader('Content-Range', Format('bytes */%d', [Result.FFileSize]));
+      Result.Status := 416;
+      Result.FFileName := '';
+      Exit;
+    end;
+    Result.WithHeader('Content-Range', Format('bytes %d-%d/%d', [Start, Stop, Result.FFileSize]));
+    Result.Status := 206;
+    Result.FFileStart := Start;
+    Result.FFileSize := Stop - Start + 1;
+  end;
+end;
+
+function Download(const FileName, Name: string): TResponse;
+var
+  Title, Plain: string;
+  I: Integer;
+begin
+  Result := SendFile(FileName);
+  Title := Name;
+  if Title = '' then
+    Title := ExtractFileName(FileName);
+  Plain := Title;
+  for I := 1 to Length(Plain) do
+    if not (Plain[I] in [' '..'~']) or (Plain[I] in ['"', '\', '/']) then
+      Plain[I] := '_';
+  Result.WithHeader('Content-Disposition', 'attachment; filename="' + Plain +
+    '"; filename*=UTF-8''''' + UrlEncode(Title));
+end;
+
+function FullAddress(const Path: string): string;
+begin
+  if (Pos('://', Path) > 0) or StartsWith('//', Path) or StartsWith('mailto:', Path) then
+    Exit(Path);
+  if Current <> nil then
+    Result := Current.Root
+  else
+    Result := ExcludeTrailingPathDelimiter(Env('APP_URL', 'http://localhost'));
+  if StartsWith('/', Path) then
+    Result := Result + Path
+  else if Path <> '' then
+    Result := Result + '/' + Path;
+end;
+
+function AddressWith(const Name, Value: string): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Result := '';
+  if Current = nil then
+    Exit('?' + Name + '=' + UrlEncode(Value));
+  Parts := SplitText(Current.FQueryText, '&');
+  for I := 0 to High(Parts) do
+    if (Parts[I] <> '') and (Parts[I] <> Name) and not StartsWith(Name + '=', Parts[I]) then
+      Result := Result + Parts[I] + '&';
+  Result := Current.Url + '?' + Result + Name + '=' + UrlEncode(Value);
+end;
+
+{ For TPaginator }
+function PageOfRequest: Integer;
+begin
+  Result := 1;
+  if Current <> nil then
+    Result := Max(StrToIntDef(Current.Query['page'].AsString, 1), 1);
+end;
+
+function AddressOfPage(Page: Integer): string;
+begin
+  Result := AddressWith('page', IntToStr(Page));
+end;
+
+{ For views }
+
+function FnCsrfToken(const Args: array of TData): TData;
+begin
+  Result := '';
+  if (Current <> nil) and not Current.Stateless then
+    Result := Current.Session.Token;
+end;
+
+function FnCsrfField(const Args: array of TData): TData;
+begin
+  Result := TData.Html('<input type="hidden" name="_token" value="' +
+    EscapeHtml(FnCsrfToken([]).AsString) + '" autocomplete="off">');
+end;
+
+function FnOld(const Args: array of TData): TData;
+begin
+  Result := TData.Null;
+  if (Current <> nil) and not Current.Stateless and (Length(Args) > 0) and
+    (Current.HasSession or (Current.Cookie(Env('SESSION_COOKIE', 'paravel_session')) <> '')) then
+  begin
+    { A field that was sent empty stays empty, and does not get its first value
+      back. }
+    if Current.Session['_old_input'].Has(Args[0].AsString) then
+      Exit(Current.Session['_old_input'][Args[0].AsString]);
+    Result := Current.Session['_old_input'].Get(Args[0].AsString);
+  end;
+  if Result.IsNull and (Length(Args) > 1) then
+    Result := Args[1];
+end;
+
+function FnSession(const Args: array of TData): TData;
+begin
+  Result := TData.Null;
+  if (Current <> nil) and not Current.Stateless and (Length(Args) > 0) then
+    Result := Current.Session[Args[0].AsString];
+  if Result.IsNull and (Length(Args) > 1) then
+    Result := Args[1];
+end;
+
+function FnRequest(const Args: array of TData): TData;
+begin
+  Result := TData.Null;
+  if Current = nil then Exit;
+  if Length(Args) = 0 then
+    Result := Current
+  else
+    Result := Current.Input(Args[0].AsString);
+end;
+
+function FnUrl(const Args: array of TData): TData;
+begin
+  if Length(Args) = 0 then
+    Result := FullAddress('')
+  else
+    Result := FullAddress(Args[0].AsString);
+end;
+
+function FnPrevious(const Args: array of TData): TData;
+begin
+  Result := Back.Headers['Location'];
+end;
+
+initialization
+  CurrentPage := PageOfRequest;
+  PageUrl := AddressOfPage;
+  RegisterViewFunction('csrf_token', FnCsrfToken);
+  RegisterViewFunction('csrf_field', FnCsrfField);
+  RegisterViewFunction('old', FnOld);
+  RegisterViewFunction('session', FnSession);
+  RegisterViewFunction('request', FnRequest);
+  RegisterViewFunction('url', FnUrl);
+  RegisterViewFunction('url_previous', FnPrevious);
+end.

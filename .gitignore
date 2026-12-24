@@ -31,3 +31,11 @@ lib/
 
 # Application bundle for Mac OS
 *.app/
+
+# Paravel
+/build/
+/examples/*/bin/
+/examples/*/storage/
+/examples/*/database/*.sqlite*
+.DS_Store
+/examples/*/.env
