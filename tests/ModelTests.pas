@@ -458,6 +458,21 @@ begin
   end;
 end;
 
+var
+  { For CurrentCursor }
+  CursorOfTest: string;
+  LastStatement: string;
+
+function GiveCursor: string;
+begin
+  Result := CursorOfTest;
+end;
+
+procedure KeepStatement(const Sql: string; Milliseconds: Integer);
+begin
+  LastStatement := Sql;
+end;
+
 procedure TestQueries;
 var
   Scope: TScope;
@@ -466,8 +481,11 @@ var
   List: TModels<TArticle>;
   Article: TArticle;
   Page: TCursorPaginator;
+  Before, Place: string;
+  OldCursor: function: string;
   Transaction: ITransaction;
 begin
+  OldCursor := nil;
   Scope := TScope.Create;
   try
     TArticle.Query.Delete;
@@ -532,7 +550,53 @@ begin
     CheckEquals(100, Page.Items.Models[0]['votes'].AsInteger, 'in order');
     Check((Page.NextCursor <> '') and (Page.PreviousCursor = ''), 'there is more after it');
     CheckHas('"prev_page_url":null', ToJson(Page), 'as JSON');
+
+    { All pages in turn, and back again. Many rows have the same votes. }
+    @OldCursor := @CurrentCursor;
+    CurrentCursor := GiveCursor;
+    CursorOfTest := '';
+    Before := '';
+    Total := 0;
+    Pages := 0;
+    repeat
+      Page := TArticle.Query.OrderByDesc('votes').OrderBy('id').CursorPaginate(300);
+      Inc(Pages);
+      for I := 0 to Page.Items.Count - 1 do
+      begin
+        Article := Page.Items.Models[I] as TArticle;
+        Place := Format('%.4d %.8d', [1000 - Article.Votes, Article.Id]);
+        Check(Place > Before, 'the next row');
+        Before := Place;
+        Inc(Total);
+      end;
+      if Page.NextCursor <> '' then
+        CursorOfTest := Page.NextCursor;
+    until (Page.NextCursor = '') or (Pages > 10);
+    CheckEquals(TArticle.Count, Total, 'every row once');
+    LastStatement := '';
+    OnQuery := KeepStatement;
+    while Page.PreviousCursor <> '' do
+    begin
+      CursorOfTest := Page.PreviousCursor;
+      Page := TArticle.Query.OrderByDesc('votes').OrderBy('id').CursorPaginate(300);
+      Dec(Pages);
+      for I := Page.Items.Count - 1 downto 0 do
+      begin
+        Article := Page.Items.Models[I] as TArticle;
+        Place := Format('%.4d %.8d', [1000 - Article.Votes, Article.Id]);
+        Check(Place < Before, 'the row before');
+        Before := Place;
+      end;
+      Check(Pages > 0, 'an end');
+    end;
+    OnQuery := nil;
+    CheckEquals(1, Pages, 'back at the first page');
+    { Without this condition, PostgreSQL reads the index from its start. }
+    CheckHas('where (`votes` >= ? and ((', LastStatement, 'the statement of a cursor');
   finally
+    OnQuery := nil;
+    if Assigned(OldCursor) then
+      @CurrentCursor := @OldCursor;
     Scope.Free;
   end;
 end;

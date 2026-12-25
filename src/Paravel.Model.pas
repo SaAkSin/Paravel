@@ -2161,6 +2161,13 @@ begin
       Append(Params, [Values.At(I + 1)]);
       Sql := Sql + IfThen(Sql <> '', ' or ') + '(' + Part + ')';
     end;
+    if Length(FOrderNames) > 1 then
+    begin
+      { The same rows, but with an "or" alone some databases read the index from its start. }
+      Sql := ColumnSql(FOrderNames[0]) + IfThen(FOrderDescending[0] = Forward, ' <= ?', ' >= ?') +
+        ' and (' + Sql + ')';
+      System.Insert(Values.At(1), Params, 0);
+    end;
     NeedScopes;
     if FWheres <> '' then
       FWheres := '(' + FWheres + ')';
