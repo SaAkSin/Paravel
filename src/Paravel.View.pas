@@ -128,8 +128,8 @@ type
 
   TNodeKind = (nkText, nkEcho, nkRaw, nkIf, nkSwitch, nkForeach, nkFor, nkWhile, nkBreak,
     nkContinue, nkCode, nkInclude, nkEach, nkExtends, nkSection, nkYield, nkParent, nkPush,
-    nkStack, nkOnce, nkComponent, nkSlot, nkProps, nkClass, nkStyle, nkFlag, nkJson, nkCsrf,
-    nkMethod, nkError, nkSession, nkDirective, nkDump, nkLivewire, nkScript);
+    nkStack, nkOnce, nkComponent, nkSlot, nkProps, nkClass, nkStyle, nkFlag, nkJson, nkJs,
+    nkCsrf, nkMethod, nkError, nkSession, nkDirective, nkDump, nkLivewire, nkScript);
 
   TNode = class;
 
@@ -877,6 +877,22 @@ begin
   else
     Fail('The expression is not complete.');
   end;
+end;
+
+{ A value for a script, which can also be a part of an attribute such as x-data="list(...)":
+  it has no double quotes. JavaScript reads lists and maps with JSON.parse. }
+function ToScript(const Value: TData): string;
+var
+  Text: string;
+begin
+  Text := ToJson(Value);
+  if (Text = '[]') or (Text = '{}') or not (Text[1] in ['"', '[', '{']) then
+    Exit(Text);
+  if Text[1] = '"' then
+    Exit('''' + StringReplace(Copy(Text, 2, Length(Text) - 2), '\"', '\u0022', [rfReplaceAll]) +
+      '''');
+  Text := StringReplace(Text, '\', '\\', [rfReplaceAll]);
+  Result := 'JSON.parse(''' + StringReplace(Text, '"', '\u0022', [rfReplaceAll]) + ''')';
 end;
 
 { Evaluation }
@@ -2171,8 +2187,10 @@ begin
   else if (Name = 'checked') or (Name = 'selected') or (Name = 'disabled') or
     (Name = 'readonly') or (Name = 'required') then
     Add(nkFlag, True)
-  else if (Name = 'json') or (Name = 'js') then
+  else if Name = 'json' then
     Add(nkJson, True)
+  else if Name = 'js' then
+    Add(nkJs, True)
   else if Name = 'csrf' then
     Add(nkCsrf, False)
   else if Name = 'method' then
@@ -3243,6 +3261,7 @@ begin
       if Eval(Node.Args[0], Vars).AsBoolean then
         Write(Node.Text);
     nkJson: Write(ToJson(Eval(Node.Args[0], Vars)));
+    nkJs: Write(ToScript(Eval(Node.Args[0], Vars)));
     nkCsrf:
       begin
         Name := '';
@@ -3728,6 +3747,11 @@ begin
   Result := TData.Html(ToJson(Need(Args, 0)));
 end;
 
+function FnJs(const Args: array of TData): TData;
+begin
+  Result := TData.Html(ToScript(Need(Args, 0)));
+end;
+
 function FnNl2br(const Args: array of TData): TData;
 begin
   (* The text is escaped here, so that {!! nl2br($text) !!} is safe. e() marks what
@@ -3848,7 +3872,7 @@ initialization
   RegisterViewFunction('array_values', FnArrayValues);
   RegisterViewFunction('range', FnRange);
   RegisterViewFunction('json_encode', FnJson);
-  RegisterViewFunction('Js::from', FnJson);
+  RegisterViewFunction('Js::from', FnJs);
   RegisterViewFunction('nl2br', FnNl2br);
   RegisterViewFunction('e', FnE);
   RegisterViewFunction('htmlspecialchars', FnE);

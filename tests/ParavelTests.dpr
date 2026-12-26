@@ -259,6 +259,10 @@ begin
     CheckEquals('three', RenderText('@if ($n == 2) two @elseif ($n == 3) three @else more @endif',
       Data).Trim, 'if');
     CheckEquals('A{{ $n }}', RenderText('{{-- gone --}}A@{{ $n }}', Data), 'comments and verbatim');
+    CheckEquals('<p x-data="f(JSON.parse(''[\u0022a\u0022,\u0022\\u003cb\\u003e\u0022]''), 3)">',
+      RenderText('<p x-data="f(@js($items), @js($n))">', Data), 'values for a script');
+    CheckEquals('''a\u0022\\\u0027'' [] JSON.parse(''[\u0022\\\u0022\u0022]'')',
+      RenderText('@js(''a"\\\'''') @js([]) {{ Js::from([''"'']) }}', Data), 'quotes for a script');
     SaveText(BasePath('resources/views/layouts/app.blade.html'),
       '<title>@yield(''title'', ''Paravel'')</title>@yield(''content'')');
     SaveText(BasePath('resources/views/home.blade.html'),
