@@ -2,7 +2,7 @@
 # Builds the C driver of MongoDB for a Linux that has no package of it, such as Amazon Linux 2023.
 # Usage: scripts/build-mongoc.sh <directory>
 # Run it on the server, or in a container of the same system. It needs a C compiler, make, cmake,
-# curl and the headers of OpenSSL. The directory gets the two libraries and their licenses.
+# curl, tar and the headers of OpenSSL. The directory gets the two libraries and their licenses.
 set -e
 VERSION=2.6.0
 SUM=033edc3ee4e05206cb8863e6f4bd249b8366d0568b1ddb0712cff6b714a5ae76

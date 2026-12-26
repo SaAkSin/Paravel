@@ -32,7 +32,7 @@ MongoDB의 C 드라이버가 있어야 합니다. 처음 쓸 때 읽습니다.
 `scripts/build-mongoc.sh`가 드라이버의 소스를 받아 체크섬을 확인하고 폴더에 라이브러리 두 개를 만듭니다. 서버에서 실행하거나, 같은 배포판의 컨테이너에서 만들어 서버로 옮깁니다. Amazon Linux 2023에서는 이렇게 합니다.
 
 ```sh
-sudo dnf install -y gcc gcc-c++ make cmake openssl-devel
+sudo dnf install -y tar gzip gcc gcc-c++ make cmake openssl-devel
 curl -fsSLO https://raw.githubusercontent.com/saaksin/paravel/main/scripts/build-mongoc.sh
 sudo sh build-mongoc.sh /usr/local/lib/mongoc
 echo /usr/local/lib/mongoc | sudo tee /etc/ld.so.conf.d/mongoc.conf
