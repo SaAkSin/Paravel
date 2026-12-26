@@ -1,4 +1,5 @@
-{ Tests of the parts of vendor/lnet that wait for many sockets: epoll, kqueue and select }
+{ Tests of the parts of vendor/lnet that wait for many sockets: epoll, kqueue, the socket
+  driver of Windows and select }
 unit LnetTests;
 
 {$mode delphi}{$H+}
@@ -9,30 +10,26 @@ procedure TestLnet;
 
 implementation
 
-{$ifndef UNIX}
-procedure TestLnet;
-begin
-end;
-{$else}
-
 uses
-  SysUtils, BaseUnix, Sockets, Testing, lEvents, lNet;
+  SysUtils, {$ifdef UNIX}BaseUnix, {$endif}Sockets, Testing, Paravel.Platform, lEvents, lNet;
 
 type
   { Counts what it hears, by the number in UserData }
   TListener = class
   public
     Reads: array of Integer;
-    Accepted, Errors, Gone: Integer;
+    Accepted, Errors, Gone, Spaces: Integer;
     CloseWhenRead: Boolean;
     constructor Create(Count: Integer);
     procedure Read(Handle: TLHandle);
     procedure Accept(Socket: TLSocket);
     procedure Disconnected(Socket: TLSocket);
     procedure Receive(Socket: TLSocket);
+    procedure CanSend(Socket: TLSocket);
     procedure Error(const Text: string; Socket: TLSocket);
   end;
 
+  {$ifdef UNIX}
   {$ifdef LINUX}
   TBestEventer = class(TLEpollEventer)
   {$else}
@@ -41,8 +38,9 @@ type
   public
     function LengthAfter(Times: Integer): Integer;
   end;
+  {$endif}
 
-  TPair = array[0..1] of cint;
+  TPair = array[0..1] of THandle;
 
 constructor TListener.Create(Count: Integer);
 begin
@@ -77,11 +75,17 @@ begin
     Socket.GetMessage(Text);
 end;
 
+procedure TListener.CanSend(Socket: TLSocket);
+begin
+  Inc(Spaces);
+end;
+
 procedure TListener.Error(const Text: string; Socket: TLSocket);
 begin
   Inc(Errors);
 end;
 
+{$ifdef UNIX}
 function TBestEventer.LengthAfter(Times: Integer): Integer;
 begin
   while Times > 0 do
@@ -91,20 +95,21 @@ begin
   end;
   Result := Length(FEvents);
 end;
+{$endif}
 
 function NewPair: TPair;
 begin
-  if fpSocketPair(AF_UNIX, SOCK_STREAM, 0, @Result) <> 0 then
+  if not MakeSocketPair(Result[0], Result[1]) then
     raise Exception.Create('no pair of sockets');
 end;
 
 procedure ClosePair(const Pair: TPair);
 begin
-  fpClose(Pair[0]);
-  fpClose(Pair[1]);
+  FreeSocket(Pair[0]);
+  FreeSocket(Pair[1]);
 end;
 
-procedure SendByte(Socket: cint);
+procedure SendByte(Socket: THandle);
 var
   Sound: Byte;
 begin
@@ -112,12 +117,14 @@ begin
   fpSend(Socket, @Sound, 1, 0);
 end;
 
-function NewHandle(Socket: cint; Listener: TListener; Number: Integer = 0): TLHandle;
+function NewHandle(Socket: THandle; Listener: TListener; Number: Integer = 0): TLHandle;
 begin
   Result := TLHandle.Create;
   Result.Handle := Socket;
   Result.UserData := Pointer(PtrInt(Number));
   Result.OnRead := Listener.Read;
+  { epoll and kqueue tell of space only once, the others as long as there is some. }
+  Result.IgnoreWrite := True;
 end;
 
 { Until nothing comes for a moment }
@@ -140,14 +147,13 @@ begin
   Pair := NewPair;
   try
     Eventer.AddHandle(NewHandle(Pair[0], Listener));
-    { It can be written to, which select tells again and again. }
+    { The first time it can be written to. }
     Eventer.Timeout := 0;
     Eventer.CallAction;
     Eventer.Timeout := 1250;
     CheckEquals(1250, Eventer.Timeout, Kind.ClassName + ': the timeout');
     Eventer.Timeout := -1;
     CheckEquals(-1, Eventer.Timeout, Kind.ClassName + ': no timeout');
-    if Kind = TLSelectEventer then Exit;
     Eventer.Timeout := 200;
     Start := GetTickCount64;
     Eventer.CallAction;
@@ -205,6 +211,7 @@ begin
   end;
 end;
 
+{$ifdef UNIX}
 procedure TestGrowth;
 var
   Eventer: TBestEventer;
@@ -216,6 +223,8 @@ begin
     Eventer.Free;
   end;
 end;
+
+{$endif}
 
 procedure TestReading;
 var
@@ -261,9 +270,11 @@ begin
     Handle := NewHandle(Pair[0], Listener);
     Eventer.AddHandle(Handle);
     Turn(Eventer);
-    fpClose(Pair[0]);
+    FreeSocket(Pair[0]);
     Other := NewPair;
+    {$ifdef UNIX}
     Check(Other[0] = Pair[0], 'the number again');
+    {$endif}
     Second := NewHandle(Other[0], Listener, 1);
     Eventer.AddHandle(Second);
     Handle.Free;
@@ -271,7 +282,7 @@ begin
     Turn(Eventer);
     CheckEquals(1, Listener.Reads[1], 'the new socket with an old number');
     Second.Free;
-    fpClose(Other[1]);
+    FreeSocket(Other[1]);
     Pair[0] := Other[0];
   finally
     Eventer.Free;
@@ -288,6 +299,7 @@ begin
   Result := TLTcp.Create(nil);
   Result.OnAccept := Listener.Accept;
   Result.OnReceive := Listener.Receive;
+  Result.OnCanSend := Listener.CanSend;
   Result.OnDisconnect := Listener.Disconnected;
   Result.OnError := Listener.Error;
   Result.ListenBacklog := 100;
@@ -297,7 +309,7 @@ begin
   Port := ntohs(Address.sin_port);
 end;
 
-function ConnectTo(Port: Word): cint;
+function ConnectTo(Port: Word): THandle;
 var
   Address: TInetSockAddr;
 begin
@@ -317,7 +329,7 @@ const
 var
   Server: TLTcp;
   Listener: TListener;
-  Clients: array[0..Many - 1] of cint;
+  Clients: array[0..Many - 1] of THandle;
   I: Integer;
   Port: Word;
 begin
@@ -330,7 +342,7 @@ begin
     Turn(Server.Eventer);
     CheckEquals(Many, Listener.Accepted, 'all are accepted');
     for I := 0 to Many - 1 do
-      fpClose(Clients[I]);
+      FreeSocket(Clients[I]);
     Turn(Server.Eventer);
     CheckEquals(Many, Listener.Gone, 'all have gone');
     CheckEquals(1, Server.Count, 'only the server is left');
@@ -344,7 +356,13 @@ procedure TestClosing;
 var
   Server: TLTcp;
   Listener: TListener;
-  Client, Copy_, Number: cint;
+  Client: THandle;
+  Number: THandle;
+  {$ifdef UNIX}
+  Copy_: cint;
+  {$endif}
+  Address: TInetSockAddr;
+  Size: TSockLen;
   Port: Word;
 begin
   Listener := TListener.Create(0);
@@ -353,15 +371,19 @@ begin
     { A program that was started has the socket as well. }
     Client := ConnectTo(Port);
     Turn(Server.Eventer);
+    {$ifdef UNIX}
     Copy_ := fpDup(Server.Iterator.Handle);
+    {$endif}
     Listener.CloseWhenRead := True;
     SendByte(Client);
     Turn(Server.Eventer, 20);
     CheckEquals(1, Listener.Gone, 'the server has closed it');
     Server.Timeout := 0;
     Check(not Server.Eventer.CallAction, 'a closed socket is quiet');
-    fpClose(Copy_);
-    fpClose(Client);
+    {$ifdef UNIX}
+    FreeSocket(Copy_);
+    {$endif}
+    FreeSocket(Client);
 
     { Disconnect(False) waits for the other end, and closes then. }
     Listener.CloseWhenRead := False;
@@ -373,10 +395,53 @@ begin
     Server.Socks[1].Disconnect(False);
     Turn(Server.Eventer);
     CheckEquals(1, Listener.Gone, 'the other end is still there');
-    fpClose(Client);
+    FreeSocket(Client);
     Turn(Server.Eventer, 20);
     CheckEquals(2, Listener.Gone, 'both have closed');
-    Check(fpFcntl(Number, F_GetFd) < 0, 'the socket is closed');
+    Size := SizeOf(Address);
+    Check(fpGetSockName(Number, @Address, @Size) <> 0, 'the socket is closed');
+  finally
+    Server.Free;
+    Listener.Free;
+  end;
+end;
+
+{ Until there is no space anymore, and then until there is some again }
+procedure TestSending;
+var
+  Server: TLTcp;
+  Listener: TListener;
+  Client: THandle;
+  Port: Word;
+  Text: string;
+  Sent, Read, Count, Before: Integer;
+begin
+  Listener := TListener.Create(0);
+  Server := NewServer(Listener, Port);
+  try
+    Client := ConnectTo(Port);
+    Turn(Server.Eventer);
+    Text := StringOfChar('a', 64 * 1024);
+    Sent := 0;
+    repeat
+      Count := Server.Socks[1].Send(Text[1], Length(Text));
+      Inc(Sent, Count);
+    until (Count <= 0) or (Sent > 256 * 1024 * 1024);
+    CheckEquals(0, Count, 'no more space');
+    Before := Listener.Spaces;
+    Turn(Server.Eventer);
+    CheckEquals(Before, Listener.Spaces, 'nobody has read yet');
+    Read := 0;
+    while Read < Sent do
+    begin
+      Count := fpRecv(Client, @Text[1], Length(Text), 0);
+      if Count <= 0 then Break;
+      Inc(Read, Count);
+    end;
+    CheckEquals(Sent, Read, 'all has come');
+    Turn(Server.Eventer);
+    CheckEquals(Before + 1, Listener.Spaces, 'there is space again');
+    FreeSocket(Client);
   finally
     Server.Free;
     Listener.Free;
@@ -414,13 +479,14 @@ procedure TestLnet;
 begin
   Run('lnet: timeouts', TestTimeouts);
   Run('lnet: many', TestMany);
+  {$ifdef UNIX}
   Run('lnet: growth', TestGrowth);
+  {$endif}
   Run('lnet: reading', TestReading);
   Run('lnet: accept', TestAccept);
   Run('lnet: closing', TestClosing);
+  Run('lnet: sending', TestSending);
   Run('lnet: refused', TestRefused);
 end;
-
-{$endif}
 
 end.
