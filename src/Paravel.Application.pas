@@ -387,7 +387,8 @@ begin
       (Pos('\', Parts[I]) > 0) then Exit;
     Name := Name + '/' + Parts[I];
   end;
-  if (Name = '') or not IsPlainPath(Copy(Name, 2, MaxInt)) then Exit;
+  if (Name = '') or not IsPlainPath(Copy(Name, 2, MaxInt)) or
+    IsShortName(BasePath('public'), Copy(Name, 2, MaxInt)) then Exit;
   Name := BasePath('public') + Name;
   if not FileExists(Name) or DirectoryExists(Name) then Exit;
   Result := SendFile(Name);
