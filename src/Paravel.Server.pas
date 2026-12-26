@@ -1441,6 +1441,8 @@ begin
   FBell := TLHandle.Create;
   FBell.Handle := FBellIn;
   FBell.OnRead := BellRings;
+  { It can always be written to, so waiting for that would never wait. }
+  FBell.IgnoreWrite := True;
   FTcp.Eventer.AddHandle(FBell);
   FTcp.Timeout := 1000;
   for I := 1 to Max(FWorkerCount, 1) do

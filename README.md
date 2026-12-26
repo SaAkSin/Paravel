@@ -104,6 +104,8 @@ tests/run.sh
     * 바뀜: CSS나 JavaScript를 새로 올리면 `wire:navigate`가 페이지 전체를 다시 읽음
     * 고침: 페이지를 연 뒤에 읽는 목록도 주소의 `?page=2`를 따름
     * 고침: `Route.Livewire`의 주소에 `{key}`나 `{lazy}`라는 이름 쓰기
+* 0.3.1
+    * 고침: 요청이 없어도 웹서버가 CPU 코어 하나를 거의 다 쓰던 문제
 * 0.3.0
     * 추가: MongoDB와 MongoDB에 저장하는 큐
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
