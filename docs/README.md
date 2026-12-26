@@ -24,6 +24,7 @@
 | [스트리밍과 실시간 방송](realtime.md) | 만드는 대로 보내기, SSE, 웹소켓과 Laravel Echo |
 | [AI](ai.md) | GPT, Claude, Gemini, Grok의 에이전트, 도구, 대화, 임베딩 |
 | [다른 서버에 요청하기](http-client.md) | HTTP 클라이언트 |
+| [다른 프로그램 실행하기](process.md) | 명령 실행, 시간 제한, 주고받기 |
 | [파일 저장소](storage.md) | 디스크, S3, 잠시 쓰는 주소 |
 | [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |
 | [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인, 팩토리 |

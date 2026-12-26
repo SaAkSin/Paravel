@@ -173,6 +173,7 @@ User := TUserFactory.Create.Has('posts', TPostFactory.Create, 3).Save;
 | `Ai.Fake(TCoach, ['잘했다.'])` | `AssertPrompted(TCoach, '*통화*')`, `AssertNothingPrompted` |
 | `Event.Fake` | `AssertDispatched(TOrderShipped)` |
 | `Http.Fake('api.example.com/*', Pairs(['id', 5]))` | `AssertHttpSent('*/orders', 'POST')`, `AssertNothingHttpSent` |
+| `Process.Fake('git *', 'a1b2c3')` | `AssertProcessRan('git log*')`, `AssertNothingRan` |
 | `Storage.Fake('s3')` | `Storage.Disk('s3').Exists('a.jpg')` |
 
 로그인은 `AssertAuthenticated`와 `AssertGuest`로 봅니다.
