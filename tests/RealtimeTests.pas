@@ -280,6 +280,33 @@ begin
       Sleep(10);
 end;
 
+{ The head of a file and the file are two pieces. The second one must not wait until this end
+  confirms the first one, which it does late after some requests on the same connection. }
+procedure TestFilesAtOnce;
+var
+  Socket: TInetSocket;
+  Best, Start: QWord;
+  I: Integer;
+begin
+  SaveText(BasePath('public/quick.css'), 'the end');
+  Socket := Connect;
+  try
+    Best := High(QWord);
+    for I := 1 to 20 do
+    begin
+      Start := GetTickCount64;
+      SendText(Socket, 'GET /quick.css HTTP/1.1'#13#10'Host: a'#13#10#13#10);
+      ReadTo(Socket, 'the end');
+      { The first ones are confirmed at once. The best one, because the computer may be busy. }
+      if (I > 10) and (GetTickCount64 - Start < Best) then
+        Best := GetTickCount64 - Start;
+    end;
+    Check(Best < 30, 'a file does not wait, but the best took ' + IntToStr(Best) + ' ms');
+  finally
+    Socket.Free;
+  end;
+end;
+
 procedure TestStreams;
 var
   Socket, Second: TInetSocket;
@@ -318,6 +345,7 @@ begin
       'GET /quick HTTP/1.1'#13#10'Host: a'#13#10#13#10);
     CheckHas(#13#10'0'#13#10#13#10'HTTP/1.1 200', ReadTo(Socket, 'quick'), 'the next answer');
     Socket.Free;
+    TestFilesAtOnce;
 
     { Events, while the only worker stays free for others }
     Socket := Connect;

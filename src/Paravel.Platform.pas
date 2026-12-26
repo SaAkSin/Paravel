@@ -117,6 +117,8 @@ function PollSockets(Items: PPollItem; Count, Timeout: Integer): Integer;
 function MakeSocketPair(out ReadEnd, WriteEnd: THandle): Boolean;
 { Programs that this one starts do not get the socket. }
 procedure KeepSocket(Handle: THandle);
+{ Small pieces go out without waiting for the other end to confirm the ones before. }
+procedure SendAtOnce(Handle: THandle);
 { The other end sees that nothing more will come. }
 procedure EndSending(Handle: THandle);
 procedure FreeSocket(Handle: THandle);
@@ -585,6 +587,17 @@ end;
 procedure KeepSocket(Handle: THandle);
 begin
   fpFcntl(Handle, F_SETFD, FD_CLOEXEC);
+end;
+
+procedure SendAtOnce(Handle: THandle);
+const
+  { The same for Linux and macOS }
+  NoDelay = 1;
+var
+  One: LongInt;
+begin
+  One := 1;
+  fpSetSockOpt(Handle, IPPROTO_TCP, NoDelay, @One, SizeOf(One));
 end;
 
 function MakeSocketPair(out ReadEnd, WriteEnd: THandle): Boolean;
@@ -1067,13 +1080,20 @@ begin
   SetHandleInformation(Handle, HANDLE_FLAG_INHERIT, 0);
 end;
 
+procedure SendAtOnce(Handle: THandle);
+var
+  One: LongInt;
+begin
+  One := 1;
+  setsockopt(Handle, IPPROTO_TCP, TCP_NODELAY, PAnsiChar(@One), SizeOf(One));
+end;
+
 { Windows has no pair of sockets, so two of them connect inside of this computer. }
 function MakeSocketPair(out ReadEnd, WriteEnd: THandle): Boolean;
 var
   Listener: TSocket;
   Address, Other: TSockAddrIn;
   Size: LongInt;
-  One: LongInt;
 
   procedure Prepare(Handle: TSocket);
   var
@@ -1111,8 +1131,7 @@ begin
       if not Result then
         closesocket(ReadEnd);
     until Result;
-    One := 1;
-    setsockopt(WriteEnd, IPPROTO_TCP, TCP_NODELAY, PAnsiChar(@One), SizeOf(One));
+    SendAtOnce(WriteEnd);
     Prepare(ReadEnd);
     Prepare(WriteEnd);
   finally
