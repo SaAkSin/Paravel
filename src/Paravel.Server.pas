@@ -225,12 +225,9 @@ const
   CheckTime = 250;
 
 type
-  {$if defined(LINUX)}
-  TServerEventer = TLEpollEventer;
-  {$elseif defined(BSD)}
-  TServerEventer = TLKQueueEventer;
-  {$else}
-  { lNet has only select for Windows, which takes no more than 64 sockets. }
+  {$ifdef WINDOWS}
+  { For a Windows where TLAfdEventer does not work. lNet would take select there, which has
+    room for 64 sockets. }
   TPollEventer = class(TLEventer)
   private
     FTimeout: Integer;
@@ -242,8 +239,6 @@ type
   public
     function CallAction: Boolean; override;
   end;
-
-  TServerEventer = TPollEventer;
   {$endif}
 
   TClientState = (csHead, csBody, csChunkHead, csChunkData, csTrailer, csBusy, csSending,
@@ -665,6 +660,21 @@ begin
 end;
 
 {$endif}
+
+{ What waits for the sockets: epoll, kqueue, or the socket driver of Windows }
+function ServerEventer: TLEventerClass;
+begin
+  {$if defined(LINUX)}
+  Result := TLEpollEventer;
+  {$elseif defined(BSD)}
+  Result := TLKQueueEventer;
+  {$else}
+  if TLAfdEventer.Works then
+    Result := TLAfdEventer
+  else
+    Result := TPollEventer;
+  {$endif}
+end;
 
 { TClient }
 
@@ -1397,7 +1407,7 @@ begin
     raise EServer.Create('The server could not make a pair of sockets.');
   FTcp := TLTcp.Create(nil);
   FTcp.SocketClass := TClient;
-  FTcp.EventerClass := TServerEventer;
+  FTcp.EventerClass := ServerEventer;
   { On Windows, this would let two programs use the same port at the same time. A port that was
     just in use is free there without it. }
   {$ifndef WINDOWS}
