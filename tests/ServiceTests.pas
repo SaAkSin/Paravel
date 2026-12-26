@@ -239,6 +239,8 @@ begin
       5: Http.Get('http://c.test/');
       6: Http.Get('http://b.test/');
       7: Http.WithHeader('X-Test', 'a'#10'b: c');
+      8: Http.Pool.Add('GET', 'file:///etc/passwd').Add('GET', 'http://127.0.0.1:1/').Send;
+      9: Http.Pool.Add('GET', 'http://127.0.0.1:1/').Send[0].Throw;
     end;
   except
     on E: Exception do
@@ -257,6 +259,30 @@ begin
 end;
 {$endif}
 
+procedure TestPool(const Base: string);
+var
+  Answers: THttpResponses;
+  Started: QWord;
+begin
+  Started := GetTickCount64;
+  Answers := Http.Pool.Add('GET', Base + '/slow').Add('GET', Base + '/slow')
+    .Add('GET', Base + '/slow')
+    .Add('POST', '/a', Http.BaseUrl(Base).WithToken('t').WithBody('text', 'text/plain'))
+    .Add('GET', Base + '/bad').Add('GET', 'http://127.0.0.1:1/')
+    .Add('GET', Base + '/slow', Http.Timeout(0.3)).Send;
+  Check(GetTickCount64 - Started < 2900, 'a pool does not wait for one after the other');
+  CheckEquals(7, Length(Answers), 'an answer for each');
+  CheckEquals(200, Answers[2].Status, 'a slow one');
+  CheckEquals('POST /a'#10'text/plain'#10'Bearer t'#10#10'text', Answers[3].Body, 'in their order');
+  CheckEquals(422, Answers[4].Status, 'an error is an answer in a pool too');
+  Check(Answers[5].Failed and not Answers[5].Successful, 'no server');
+  CheckEquals(0, Answers[5].Status, 'no answer');
+  CheckEquals(0, Answers[6].Status, 'too slow');
+  CheckEquals('EParavel', ErrorOfCall(8), 'a wrong request');
+  CheckEquals('EHttpConnection', ErrorOfCall(9), 'why there is no answer');
+  CheckEquals(0, Length(Http.Pool.Send), 'nothing to do');
+end;
+
 procedure TestHttp;
 var
   {$ifdef UNIX}
@@ -266,6 +292,7 @@ var
   Base: string;
   Port: Integer;
   Answer: IHttpResponse;
+  Answers: THttpResponses;
 begin
   Server := TWebServer.Create(AnswerVisit);
   for Port := 18231 to 18260 do
@@ -325,6 +352,7 @@ begin
     except
       on E: EHttpConnection do CheckHas('longer', E.Message, 'too long');
     end;
+    TestPool(Base);
   finally
     Server.Stop;
     Thread.WaitFor;
@@ -342,6 +370,12 @@ begin
   CheckEquals('EParavel', ErrorOfCall(5), 'no answer for it');
   CheckEquals('EHttpConnection', ErrorOfCall(6), 'a failure');
   CheckEquals('{"a":1}', Http.Recorded.At(1)['body'].AsString, 'what was sent');
+  Http.StopFaking;
+  Http.Fake('http://a.test/*', 'one');
+  Http.Fake('http://a.test/*', 'two');
+  Answers := Http.Pool.Add('GET', 'http://a.test/x').Add('GET', 'http://a.test/y').Send;
+  CheckEquals('one two', Answers[0].Body + ' ' + Answers[1].Body, 'a faked pool has an order');
+  CheckEquals('http://a.test/y', Http.Recorded.At(1)['url'].AsString, 'what a pool has sent');
   Http.StopFaking;
 end;
 
