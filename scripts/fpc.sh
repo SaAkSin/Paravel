@@ -8,6 +8,12 @@
 
 ROOT=$PWD
 EXE=
+
+# lNet is a repository of its own.
+if [ ! -f vendor/arti-lnet/src/lnet.pp ]; then
+  git submodule update --init vendor/arti-lnet
+fi
+
 if [ "$TARGET" = win64 ]; then
   EXE=.exe
   if [ ! -x "$ARTI_WINDOWS/bin/ppcrossx64" ]; then
@@ -45,6 +51,6 @@ compile() {
   # 4104 and 4105 warn about every concatenation of a literal with text that is not
   # ASCII. All strings are UTF-8 here, so nothing gets lost.
   # shellcheck disable=SC2086
-  "$FPC" $FPCFLAGS -Mdelphi -Fcutf8 "-Fu$ROOT/src" "-Fu$ROOT/vendor/lnet" "-Fi$ROOT/vendor/lnet" \
+  "$FPC" $FPCFLAGS -Mdelphi -Fcutf8 "-Fu$ROOT/src" "-Fu$ROOT/vendor/arti-lnet/src" "-Fi$ROOT/vendor/arti-lnet/src" \
     -O2 -vew -vm4104,4105 "$@"
 }
