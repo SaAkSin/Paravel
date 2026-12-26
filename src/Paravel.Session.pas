@@ -102,13 +102,18 @@ begin
         Exit(False);
 end;
 
+function HasEnded(const Search: TSearchRec): Boolean;
+begin
+  Result := (Now - Search.TimeStamp) * MinsPerDay >= SessionLifetime;
+end;
+
 function IsOld(const FileName: string): Boolean;
 var
   Search: TSearchRec;
 begin
   Result := FindFirst(FileName, 0, Search) <> 0;
   if not Result then
-    Result := MinutesBetween(Now, Search.TimeStamp) >= SessionLifetime;
+    Result := HasEnded(Search);
   FindClose(Search);
 end;
 
@@ -180,6 +185,8 @@ begin
   {$ifdef UNIX}
   fpChmod(Temporary, &600);
   {$endif}
+  if ClockStands then
+    FileSetDate(Temporary, DateTimeToFileDate(Now));
   if not ReplaceFile(Temporary, Name) then
     DeleteFile(Temporary);
 end;
@@ -206,8 +213,7 @@ begin
   Dir := SessionDirectory;
   if FindFirst(Dir + '*.json', 0, Search) = 0 then
     repeat
-      if ValidId(ChangeFileExt(Search.Name, '')) and
-        (MinutesBetween(Now, Search.TimeStamp) >= SessionLifetime) then
+      if ValidId(ChangeFileExt(Search.Name, '')) and HasEnded(Search) then
         DeleteFile(Dir + Search.Name);
     until FindNext(Search) <> 0;
   FindClose(Search);

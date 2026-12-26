@@ -235,7 +235,7 @@ Stream('answer', '한 부분');
 
 ## 시험
 
-`LivewirePayload`는 브라우저가 보낼 내용을 만듭니다. 쓰는 법은 `tests/LivewireTests.pas`에 있습니다.
+[테스트](testing.md#livewire-컴포넌트)에서 `Livewire('todo-list')`로 컴포넌트만 시험합니다.
 
 ## 아직 없는 것
 

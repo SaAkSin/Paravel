@@ -16,7 +16,7 @@ unit Paravel.Jwt;
 interface
 
 uses
-  Paravel.Support;
+  SysUtils, Paravel.Support;
 
 type
   { The token is not right. The text does not have the token in it. }
@@ -42,7 +42,7 @@ function FromBase64Url(const Text: string; out Bytes: string): Boolean;
 implementation
 
 uses
-  SysUtils, DateUtils, Paravel.Crypto, Paravel.SslLib;
+  DateUtils, Paravel.Crypto, Paravel.SslLib;
 
 const
   { Shorter keys can be broken. }

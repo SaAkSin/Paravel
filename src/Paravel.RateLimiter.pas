@@ -88,8 +88,8 @@ uses
 type
   TVisits = class
     Count: Integer;
-    { In milliseconds, as GetTickCount64 }
-    Ends: QWord;
+    { In milliseconds, as ClockTicks }
+    Ends: Int64;
   end;
 
   TNamedLimiter = record
@@ -100,7 +100,7 @@ type
 var
   Lock: TRTLCriticalSection;
   Visits: TStringList;
-  LastSweep: QWord = 0;
+  LastSweep: Int64 = 0;
   Limiters: array of TNamedLimiter;
 
 { The cache store that counts, or '' for the memory of this program }
@@ -121,7 +121,7 @@ begin
 end;
 
 { Attackers can send any number of keys, so those that are over have to go. }
-procedure Sweep(Time: QWord);
+procedure Sweep(Time: Int64);
 var
   I: Integer;
 begin
@@ -136,11 +136,11 @@ function CountHere(const Key: string; Amount, Seconds: Integer; out Left: Intege
 var
   I: Integer;
   Item: TVisits;
-  Time: QWord;
+  Time: Int64;
 begin
   Result := 0;
   Left := 0;
-  Time := GetTickCount64;
+  Time := ClockTicks;
   EnterCriticalSection(Lock);
   try
     Sweep(Time);
@@ -150,13 +150,15 @@ begin
     begin
       if Amount = 0 then Exit;
       Item := TVisits.Create;
+      { A test can go back to a time before the start of the computer. }
+      Item.Ends := Low(Int64);
       Visits.AddObject(Key, Item);
     end;
     if Item.Ends <= Time then
     begin
       if Amount = 0 then Exit;
       Item.Count := 0;
-      Item.Ends := Time + QWord(Max(Seconds, 1)) * 1000;
+      Item.Ends := Time + Int64(Max(Seconds, 1)) * 1000;
     end;
     Inc(Item.Count, Amount);
     Result := Item.Count;

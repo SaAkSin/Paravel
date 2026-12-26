@@ -51,6 +51,18 @@ type
     FScope: TScope;
   protected
     procedure RunBare; override;
+  public
+    { The clock of Paravel stands still at this time until the test ends. Now, Date and Time are
+      those of Paravel.Support. }
+    procedure TravelTo(At: TDateTime); overload;
+    { '2026-01-31' or '2026-01-31 09:30:00' }
+    procedure TravelTo(const At: string); overload;
+    { So many seconds on, or back when they are negative }
+    procedure Travel(Seconds: Int64);
+    { Only stops the clock }
+    procedure FreezeTime;
+    { The real time again }
+    procedure TravelBack;
   end;
   TTestCaseClass = class of TTestCase;
 
@@ -102,6 +114,48 @@ type
     function Dump: ITestResponse;
   end;
 
+  { A Livewire component without its page. Everything that changes it is a request, as in a browser,
+    and the checks are about what the last one has left. }
+  ILivewireTest = interface
+    { As wire:model does }
+    function SetValue(const Name: string; const Value: TData): ILivewireTest;
+    { Several in one request, with names and values in turn }
+    function Fill(const Values: array of TData): ILivewireTest;
+    { An action, as wire:click="remove(5)" does: Call('remove', [5]) }
+    function Call(const Action: string): ILivewireTest; overload;
+    function Call(const Action: string; const Args: array of TData): ILivewireTest; overload;
+    { An event for the component. Values are names and values in turn. }
+    function Dispatch(const Event: string): ILivewireTest; overload;
+    function Dispatch(const Event: string; const Values: array of TData): ILivewireTest; overload;
+    { Shows it once more }
+    function Refresh: ILivewireTest;
+
+    { A property, with dots for a part of it: AssertValue('tags.0', 'new'). A model is its key. }
+    function AssertValue(const Name: string; const Value: TData): ILivewireTest;
+    function AssertSee(const Text: string): ILivewireTest;
+    function AssertDontSee(const Text: string): ILivewireTest;
+    function AssertSeeHtml(const Html: string): ILivewireTest;
+    function AssertDontSeeHtml(const Html: string): ILivewireTest;
+    function AssertSeeInOrder(const Texts: array of string): ILivewireTest;
+    { What was wrong with the values }
+    function AssertHasErrors(const Fields: array of string): ILivewireTest;
+    function AssertHasNoErrors: ILivewireTest;
+    { Events that the component has sent }
+    function AssertDispatched(const Event: string): ILivewireTest;
+    function AssertNotDispatched(const Event: string): ILivewireTest;
+    { Without Target, to any page }
+    function AssertRedirect(const Target: string = ''): ILivewireTest;
+    function AssertNoRedirect: ILivewireTest;
+    { When an action has ended with an error. All other checks need 200. }
+    function AssertStatus(Status: Integer): ILivewireTest;
+    function AssertForbidden: ILivewireTest;
+    function AssertNotFound: ILivewireTest;
+
+    function Value(const Name: string): TData;
+    { Without the values that the browser keeps }
+    function Html: string;
+  end;
+
   { For tests/Feature. Each test is a browser of its own, with cookies and a session. }
   TFeatureTestCase = class(TTestCase)
   private
@@ -111,6 +165,8 @@ type
     function SessionId: string;
     procedure KeepCookies(Reply: TServerReply);
     procedure ChangeSession(const Names: array of TData);
+    function ShowComponent(const Name: string; const Params: TData): ITestResponse;
+    function UpdateComponent(const Body: string): ITestResponse;
     { Whether there is such a row }
     function CountRows(const Table: string; const Values: array of TData): Int64;
   protected
@@ -132,6 +188,11 @@ type
     function PutJson(const Path: string; const Data: array of TData): ITestResponse;
     function PatchJson(const Path: string; const Data: array of TData): ITestResponse;
     function DeleteJson(const Path: string): ITestResponse;
+
+    { A component that is only there for the test, with parameters as in <livewire:name>. The name can
+      have a query for values in the address: Livewire('post-list?search=milk') }
+    function Livewire(const Name: string): ILivewireTest; overload;
+    function Livewire(const Name: string; const Params: array of TData): ILivewireTest; overload;
 
     { For all following requests of this test }
     procedure WithHeader(const Name, Value: string);
@@ -202,7 +263,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Platform,
   Paravel.Database, Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient,
-  Paravel.Process, Paravel.Mail, Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
+  Paravel.Process, Paravel.Routing, Paravel.Http, Paravel.Livewire, Paravel.Mail, Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -219,6 +280,8 @@ type
     function CheckFields(const Errors: TData; const Fields: array of string): ITestResponse;
   public
     constructor Create(Reply: TServerReply; const Request, Error, Session: string);
+    { Only a part of a page }
+    constructor CreatePart(const Body, Request: string);
     destructor Destroy; override;
     function AssertStatus(Status: Integer): ITestResponse;
     function AssertOk: ITestResponse;
@@ -250,7 +313,57 @@ type
     function Dump: ITestResponse;
   end;
 
+  TLivewireTest = class(TInterfacedObject, ILivewireTest)
+  private
+    { The test, which lives longer }
+    FCase: TFeatureTestCase;
+    FName, FSnapshot, FHtml, FRedirect: string;
+    { After the last request }
+    FEffects: TData;
+    FResponse: ITestResponse;
+    procedure Read(const Html: string);
+    procedure Update(const Updates: TData; const Calls: array of TData);
+    procedure Fail(const Text: string);
+    { Fails when the last request did }
+    procedure NeedAnswer;
+    function Page: ITestResponse;
+    function HasDispatched(const Event: string): Boolean;
+  public
+    constructor Create(ACase: TFeatureTestCase; const Name: string; const Params: TData);
+    function SetValue(const Name: string; const Value: TData): ILivewireTest;
+    function Fill(const Values: array of TData): ILivewireTest;
+    function Call(const Action: string): ILivewireTest; overload;
+    function Call(const Action: string; const Args: array of TData): ILivewireTest; overload;
+    function Dispatch(const Event: string): ILivewireTest; overload;
+    function Dispatch(const Event: string; const Values: array of TData): ILivewireTest; overload;
+    function Refresh: ILivewireTest;
+    function AssertValue(const Name: string; const Value: TData): ILivewireTest;
+    function AssertSee(const Text: string): ILivewireTest;
+    function AssertDontSee(const Text: string): ILivewireTest;
+    function AssertSeeHtml(const Html: string): ILivewireTest;
+    function AssertDontSeeHtml(const Html: string): ILivewireTest;
+    function AssertSeeInOrder(const Texts: array of string): ILivewireTest;
+    function AssertHasErrors(const Fields: array of string): ILivewireTest;
+    function AssertHasNoErrors: ILivewireTest;
+    function AssertDispatched(const Event: string): ILivewireTest;
+    function AssertNotDispatched(const Event: string): ILivewireTest;
+    function AssertRedirect(const Target: string): ILivewireTest;
+    function AssertNoRedirect: ILivewireTest;
+    function AssertStatus(Status: Integer): ILivewireTest;
+    function AssertForbidden: ILivewireTest;
+    function AssertNotFound: ILivewireTest;
+    function Value(const Name: string): TData;
+    function Html: string;
+  end;
+
+const
+  { The page with nothing but the component that a test wants }
+  ComponentPath = '/livewire/test-component';
+
 var
+  { For this page }
+  ShownName: string;
+  ShownParams: TData;
   { What went wrong in the last request with 500 }
   LastError: string;
   SessionPath: string;
@@ -277,8 +390,38 @@ begin
   try
     inherited RunBare;
   finally
+    StartClock;
     FreeAndNil(FScope);
   end;
+end;
+
+procedure TTestCase.TravelTo(At: TDateTime);
+begin
+  StopClock(At);
+end;
+
+procedure TTestCase.TravelTo(const At: string);
+var
+  Time: TDateTime;
+begin
+  if not TryParseDateTime(At, Time) then
+    raise EParavel.CreateFmt('"%s" is not a time.', [At]);
+  StopClock(Time);
+end;
+
+procedure TTestCase.Travel(Seconds: Int64);
+begin
+  StopClock(IncSecond(Now, Seconds));
+end;
+
+procedure TTestCase.FreezeTime;
+begin
+  StopClock(Now);
+end;
+
+procedure TTestCase.TravelBack;
+begin
+  StartClock;
 end;
 
 { TTestResponse }
@@ -295,6 +438,15 @@ begin
   FRequest := Request;
   FError := Error;
   FSession := Session;
+end;
+
+constructor TTestResponse.CreatePart(const Body, Request: string);
+begin
+  inherited Create;
+  FStatus := 200;
+  FBody := Body;
+  FHeaders := THeaders.Create;
+  FRequest := Request;
 end;
 
 destructor TTestResponse.Destroy;
@@ -595,6 +747,294 @@ begin
   WriteLn(FBody);
 end;
 
+{ TLivewireTest }
+
+{ The value of the first attribute with this name, without the attribute in Html }
+function TakeAttribute(var Html: string; const Name: string): string;
+var
+  First, Last: Integer;
+begin
+  Result := '';
+  First := Pos(' ' + Name + '="', Html);
+  if First = 0 then Exit;
+  Last := PosEx('"', Html, First + Length(Name) + 3);
+  Result := Copy(Html, First + Length(Name) + 3, Last - First - Length(Name) - 3);
+  System.Delete(Html, First, Last - First + 1);
+  Result := StringReplace(Result, '&quot;', '"', [rfReplaceAll]);
+  Result := StringReplace(Result, '&#039;', '''', [rfReplaceAll]);
+  Result := StringReplace(Result, '&lt;', '<', [rfReplaceAll]);
+  Result := StringReplace(Result, '&gt;', '>', [rfReplaceAll]);
+  Result := StringReplace(Result, '&amp;', '&', [rfReplaceAll]);
+end;
+
+constructor TLivewireTest.Create(ACase: TFeatureTestCase; const Name: string; const Params: TData);
+begin
+  inherited Create;
+  FCase := ACase;
+  FName := Name;
+  FEffects := TData.Map;
+  FResponse := FCase.ShowComponent(Name, Params);
+  if FResponse.Status = 200 then
+    Read(FResponse.Content)
+  else if FResponse.Status = 302 then
+    FRedirect := FResponse.Header('Location');
+end;
+
+procedure TLivewireTest.Read(const Html: string);
+var
+  Effects: string;
+begin
+  FHtml := Html;
+  FSnapshot := TakeAttribute(FHtml, 'wire:snapshot');
+  Effects := TakeAttribute(FHtml, 'wire:effects');
+  if Effects <> '' then
+    FEffects := ParseJson(Effects);
+  { Those of the components in it }
+  while TakeAttribute(FHtml, 'wire:snapshot') <> '' do;
+  while TakeAttribute(FHtml, 'wire:effects') <> '' do;
+end;
+
+procedure TLivewireTest.Update(const Updates: TData; const Calls: array of TData);
+var
+  Answer: TData;
+begin
+  if FSnapshot = '' then
+    Fail('the component is not there.');
+  FResponse := FCase.UpdateComponent(LivewirePayload(FSnapshot, '', Updates, Calls));
+  FEffects := TData.Map;
+  FRedirect := '';
+  if FResponse.Status <> 200 then Exit;
+  Answer := FResponse.Json['components'].At(0);
+  FSnapshot := Answer['snapshot'].AsString;
+  FEffects := Answer['effects'];
+  FRedirect := FEffects['redirect'].AsString;
+  if FEffects.Has('html') then
+    FHtml := FEffects['html'].AsString;
+end;
+
+procedure TLivewireTest.Fail(const Text: string);
+begin
+  raise EAssertionFailedError.Create('The component ' + FName + ': ' + Text);
+end;
+
+procedure TLivewireTest.NeedAnswer;
+begin
+  if (FResponse.Status <> 200) and (FRedirect = '') then
+    FResponse.AssertOk;
+end;
+
+function TLivewireTest.Page: ITestResponse;
+begin
+  NeedAnswer;
+  Result := TTestResponse.CreatePart(FHtml, 'The component ' + FName);
+end;
+
+function TLivewireTest.HasDispatched(const Event: string): Boolean;
+var
+  I: Integer;
+begin
+  NeedAnswer;
+  for I := 0 to FEffects['dispatches'].Count - 1 do
+    if FEffects['dispatches'].At(I)['name'].AsString = Event then Exit(True);
+  Result := False;
+end;
+
+function TLivewireTest.SetValue(const Name: string; const Value: TData): ILivewireTest;
+begin
+  Result := Fill([Name, Value]);
+end;
+
+function TLivewireTest.Fill(const Values: array of TData): ILivewireTest;
+begin
+  Update(Pairs(Values), []);
+  Result := Self;
+end;
+
+function TLivewireTest.Call(const Action: string): ILivewireTest;
+begin
+  Result := Call(Action, []);
+end;
+
+function TLivewireTest.Call(const Action: string; const Args: array of TData): ILivewireTest;
+var
+  List: TData;
+  I: Integer;
+begin
+  List := TData.List;
+  for I := 0 to High(Args) do
+    List.Add(Args[I]);
+  Update(TData.Map, [Action, List]);
+  Result := Self;
+end;
+
+function TLivewireTest.Dispatch(const Event: string): ILivewireTest;
+begin
+  Result := Dispatch(Event, []);
+end;
+
+function TLivewireTest.Dispatch(const Event: string; const Values: array of TData): ILivewireTest;
+begin
+  Result := Call('__dispatch', [Event, Pairs(Values)]);
+end;
+
+function TLivewireTest.Refresh: ILivewireTest;
+begin
+  Result := Call('$refresh');
+end;
+
+function TLivewireTest.Value(const Name: string): TData;
+begin
+  NeedAnswer;
+  if FSnapshot = '' then
+    Fail('the component is not there.');
+  Result := LivewireValues(FSnapshot).Get(Name);
+end;
+
+function TLivewireTest.Html: string;
+begin
+  NeedAnswer;
+  Result := FHtml;
+end;
+
+function TLivewireTest.AssertValue(const Name: string; const Value: TData): ILivewireTest;
+var
+  Expected, Found: string;
+begin
+  Result := Self;
+  { As JSON, so that "5" and 5 are different }
+  Expected := ToJson(Value);
+  Found := ToJson(Self.Value(Name));
+  if Expected <> Found then
+    Fail(Compared(Name, Expected, Found));
+end;
+
+function TLivewireTest.AssertSee(const Text: string): ILivewireTest;
+begin
+  Page.AssertSee(Text);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertDontSee(const Text: string): ILivewireTest;
+begin
+  Page.AssertDontSee(Text);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertSeeHtml(const Html: string): ILivewireTest;
+begin
+  Page.AssertSeeHtml(Html);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertDontSeeHtml(const Html: string): ILivewireTest;
+begin
+  Page.AssertDontSeeHtml(Html);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertSeeInOrder(const Texts: array of string): ILivewireTest;
+begin
+  Page.AssertSeeInOrder(Texts);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertHasErrors(const Fields: array of string): ILivewireTest;
+var
+  Errors: TData;
+  I: Integer;
+begin
+  Result := Self;
+  NeedAnswer;
+  Errors := ParseJson(FSnapshot)['memo']['errors'];
+  if Errors.Count = 0 then
+    Fail('there are no errors.');
+  for I := 0 to High(Fields) do
+    if not Errors.Has(Fields[I]) then
+      Fail('there is no error for "' + Fields[I] + '", but there is ' + ToJson(Errors));
+end;
+
+function TLivewireTest.AssertHasNoErrors: ILivewireTest;
+var
+  Errors: TData;
+begin
+  Result := Self;
+  NeedAnswer;
+  if FSnapshot = '' then Exit;
+  Errors := ParseJson(FSnapshot)['memo']['errors'];
+  if Errors.Count > 0 then
+    Fail('there are errors: ' + ToJson(Errors));
+end;
+
+function TLivewireTest.AssertDispatched(const Event: string): ILivewireTest;
+begin
+  Result := Self;
+  if not HasDispatched(Event) then
+    Fail('it has not sent ' + Event + '. The events: ' + ToJson(FEffects['dispatches']));
+end;
+
+function TLivewireTest.AssertNotDispatched(const Event: string): ILivewireTest;
+begin
+  Result := Self;
+  if HasDispatched(Event) then
+    Fail('it has sent ' + Event + '.');
+end;
+
+function TLivewireTest.AssertRedirect(const Target: string): ILivewireTest;
+begin
+  Result := Self;
+  NeedAnswer;
+  if FRedirect = '' then
+    Fail('it does not lead to another page.');
+  if (Target <> '') and (PathOf(Target) <> PathOf(FRedirect)) then
+    Fail(Compared('the redirect', PathOf(Target), PathOf(FRedirect)));
+end;
+
+function TLivewireTest.AssertNoRedirect: ILivewireTest;
+begin
+  Result := Self;
+  NeedAnswer;
+  if FRedirect <> '' then
+    Fail('it leads to ' + FRedirect);
+end;
+
+function TLivewireTest.AssertStatus(Status: Integer): ILivewireTest;
+begin
+  FResponse.AssertStatus(Status);
+  Result := Self;
+end;
+
+function TLivewireTest.AssertForbidden: ILivewireTest;
+begin
+  Result := AssertStatus(403);
+end;
+
+function TLivewireTest.AssertNotFound: ILivewireTest;
+begin
+  Result := AssertStatus(404);
+end;
+
+function ComponentPage(Request: TRequest): TResponse;
+var
+  Values: array of TData;
+  I: Integer;
+begin
+  if ShownName = '' then
+    raise EHttp.Create(404);
+  SetLength(Values, ShownParams.Count * 2);
+  for I := 0 to ShownParams.Count - 1 do
+  begin
+    Values[I * 2] := ShownParams.KeyAt(I);
+    Values[I * 2 + 1] := ShownParams.At(I);
+  end;
+  ShareForViews;
+  Result := HtmlText(MountLivewire(ShownName, Values));
+end;
+
+procedure ComponentRoutes;
+begin
+  Route.Get(ComponentPath, ComponentPage);
+end;
+
 { TFeatureTestCase }
 
 procedure TFeatureTestCase.RunBare;
@@ -768,6 +1208,44 @@ begin
       Fail(Method + ' ' + Path + ': it leads to another server, ' + Target);
   until False;
   FFollow := False;
+end;
+
+function TFeatureTestCase.ShowComponent(const Name: string; const Params: TData): ITestResponse;
+var
+  Query: Integer;
+begin
+  Query := Pos('?', Name + '?');
+  ShownName := Copy(Name, 1, Query - 1);
+  ShownParams := Params;
+  try
+    Result := Call('GET', ComponentPath + Copy(Name, Query, MaxInt), []);
+  finally
+    ShownName := '';
+    ShownParams := TData.Null;
+  end;
+end;
+
+function TFeatureTestCase.UpdateComponent(const Body: string): ITestResponse;
+var
+  Headers: string;
+begin
+  Headers := FHeaders;
+  FHeaders := FHeaders + 'X-Livewire: 1'#10;
+  try
+    Result := Call('POST', '/livewire/update', ['components', ParseJson(Body)['components']], True);
+  finally
+    FHeaders := Headers;
+  end;
+end;
+
+function TFeatureTestCase.Livewire(const Name: string): ILivewireTest;
+begin
+  Result := Livewire(Name, []);
+end;
+
+function TFeatureTestCase.Livewire(const Name: string; const Params: array of TData): ILivewireTest;
+begin
+  Result := TLivewireTest.Create(Self, Name, Pairs(Params));
 end;
 
 function TFeatureTestCase.Get(const Path: string): ITestResponse;
@@ -1230,4 +1708,6 @@ begin
   end;
 end;
 
+initialization
+  RegisterRoutes(ComponentRoutes, True);
 end.

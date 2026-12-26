@@ -125,6 +125,32 @@ Vite를 쓰는 페이지도 빌드 없이 시험할 수 있습니다. 매니페�
 
 `Status`, `Content`, `Json`, `Header`로 값을 직접 읽을 수도 있고, `Dump`는 페이지를 출력합니다. 요청이 500으로 끝나면 그 예외가 실패한 이유에 함께 나옵니다.
 
+## Livewire 컴포넌트
+
+페이지 없이 컴포넌트만 시험합니다. 한 번 부를 때마다 브라우저처럼 요청을 하나 보내고, 확인은 마지막 요청의 결과를 봅니다.
+
+```pascal
+Livewire('todo-list', ['project', Project])
+  .SetValue('newTodo', 'Milk').Call('add')
+  .AssertHasNoErrors.AssertValue('newTodo', '').AssertSee('Milk');
+```
+
+| 하는 일 | 확인 |
+| --- | --- |
+| `SetValue('title', 'a')`, `Fill(['title', 'a', 'done', True])` | `AssertValue('tags.0', 'new')`. 모델은 키로 비교합니다 |
+| `Call('remove', [5])` | `AssertSee`, `AssertDontSee`, `AssertSeeHtml`, `AssertDontSeeHtml`, `AssertSeeInOrder` |
+| `Dispatch('renamed', ['title', 'b'])` | `AssertDispatched('saved')`, `AssertNotDispatched` |
+| `Refresh` | `AssertHasErrors(['title'])`, `AssertHasNoErrors`, `AssertRedirect('/')`, `AssertNoRedirect` |
+| `Livewire('post-list?search=milk')`로 주소의 값 주기 | `AssertForbidden`, `AssertNotFound`, `AssertStatus(n)` |
+
+`Value`와 `Html`로 직접 읽을 수도 있습니다. `ActingAs`와 `WithSession`도 통합니다. `Route.Livewire`에 붙인 미들웨어는 거치지 않으므로, 권한은 그 주소에 `Get`으로 요청해서 확인하세요. 안에 든 컴포넌트의 글은 처음 보여 줄 때만 있습니다.
+
+## 시각
+
+`TravelTo('2026-01-31 09:30:00')`는 시계를 그 시각에 세웁니다. `Travel(60)`은 60초 뒤로, `Travel(-60)`은 앞으로 옮기고, `FreezeTime`은 지금에 세웁니다. 세션, 캐시, 로그인, 요청 제한과 모델의 `created_at`이 모두 이 시각을 씁니다. 테스트가 끝나거나 `TravelBack`을 부르면 진짜 시각으로 돌아옵니다.
+
+프로그램의 코드에서는 `Paravel.Support`의 `Now`, `Date`, `Time`이 이 시각을 돌려줍니다. `uses`에서 `Paravel.Support`를 `SysUtils`보다 뒤에 적으세요. `DateUtils`의 `Today`와 데이터베이스의 `now()`는 진짜 시각입니다.
+
 ## 데이터베이스
 
 테스트는 `.env`의 데이터베이스를 쓰지 않습니다. 메모리에 만든 SQLite를 쓰고, 프로그램이 끝나면 사라집니다. 세션도 임시 폴더에 둡니다.
@@ -180,4 +206,4 @@ User := TUserFactory.Create.Has('posts', TPostFactory.Create, 3).Save;
 
 ## 아직 없는 것
 
-Livewire 컴포넌트만 따로 시험하는 도구, 업로드하는 파일, 가짜 시각이 아직 없습니다. `Schema`로 테이블을 바꾸는 일은 MySQL에서 되돌려지지 않습니다.
+업로드하는 파일을 시험하는 도구가 아직 없습니다. `Schema`로 테이블을 바꾸는 일은 MySQL에서 되돌려지지 않습니다.
