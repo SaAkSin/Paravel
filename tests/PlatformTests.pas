@@ -110,6 +110,47 @@ begin
   end;
 end;
 
+{$ifdef WINDOWS}
+{ The other name that Windows has given a file. A disk can also have none. }
+function ShortNameOf(const FileName: string): string;
+var
+  Name, Short: UnicodeString;
+begin
+  Name := UTF8Decode(StringReplace(FileName, '/', '\', [rfReplaceAll]));
+  SetLength(Short, 1000);
+  SetLength(Short, GetShortPathNameW(PWideChar(Name), PWideChar(Short), Length(Short)));
+  Result := ExtractFileName(UTF8Encode(Short));
+end;
+
+procedure TestShortNames;
+var
+  Name: string;
+  Failed: Boolean;
+begin
+  SaveText(BasePath('public/.secrets/a.css'), 'a');
+  SaveText(BasePath('public/a long name.css'), 'a');
+  CheckEquals(404, StatusOf('/' + ShortNameOf(BasePath('public/.hidden'))), 'the short name of a hidden file');
+  CheckEquals(404, StatusOf('/' + ShortNameOf(BasePath('public/.secrets')) + '/a.css'),
+    'and of a hidden directory');
+  CheckEquals(200, StatusOf('/a%20long%20name.css'), 'a long name');
+  Name := ShortNameOf(BasePath('public/a long name.css'));
+  { Without short names, there is nothing more to see. }
+  if Pos('~', Name) = 0 then Exit;
+  CheckEquals(404, StatusOf('/' + Name), 'its short name');
+  Storage.Put('a long folder/a long file.txt', 'a');
+  Storage.Put('own~1.txt', 'a');
+  CheckEquals('a', Storage.Get('own~1.txt'), 'such a name in the storage');
+  Name := ShortNameOf(BasePath('storage/app/a long folder'));
+  Failed := False;
+  try
+    Storage.Put(Name + '/new.txt', 'a');
+  except
+    on E: EStorage do Failed := True;
+  end;
+  Check(Failed, 'no short name in the storage');
+end;
+{$endif}
+
 procedure TestPlatform;
 var
   Dir, Name: string;
@@ -159,6 +200,8 @@ begin
   for Name in ['/plain.css::$DATA', '/plain.css.', '/plain.css%20', '/con', '/NUL.txt', '/com1.css',
     '/.hidden', '/..%5cplain.css', '/C:%5cplain.css', '/HIDDEN~1'] do
     CheckEquals(404, StatusOf(Name), Name);
+  SaveText(BasePath('public/own~1.css'), 'a');
+  CheckEquals(200, StatusOf('/own~1.css'), 'a file with such a name of its own');
   {$ifdef WINDOWS}
   Check(IsFullPath('C:\site') and IsFullPath('c:/site') and IsFullPath('\\server\site') and
     not IsFullPath('C:site'), 'full paths of Windows');
@@ -173,6 +216,7 @@ begin
     on E: EStorage do Failed := True;
   end;
   Check(Failed, 'no stream of a file in the storage');
+  TestShortNames;
   {$endif}
 
   { Two servers never share a port. }

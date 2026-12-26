@@ -394,7 +394,7 @@ end;
 
 function TLocalDisk.FileOf(const Path: string): string;
 begin
-  if not IsPlainPath(Path) then
+  if not IsPlainPath(Path) or IsShortName(FRoot, Path) then
     raise EStorage.CreateFmt('"%s" is not the path of a file on Windows.', [Path]);
   Result := FRoot + '/' + Path;
 end;
