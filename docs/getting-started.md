@@ -51,11 +51,11 @@ end.
 scripts/build.sh /path/to/Notes.dpr
 ```
 
-직접 컴파일할 때는 `src`와 `vendor/lnet`을 유닛 검색 경로에, `vendor/lnet`을 포함 파일 경로에 더합니다.
+직접 컴파일할 때는 `src`와 `vendor/arti-lnet/src`를 유닛 검색 경로에, `vendor/arti-lnet/src`를 포함 파일 경로에 더합니다. `vendor/arti-lnet`은 서브모듈이라, 폴더가 비어 있으면 `git submodule update --init`으로 받습니다.
 
 ```sh
-fpc -Mdelphi -Fcutf8 -Fu/path/to/Paravel/src -Fu/path/to/Paravel/vendor/lnet \
-  -Fi/path/to/Paravel/vendor/lnet Notes.dpr
+fpc -Mdelphi -Fcutf8 -Fu/path/to/Paravel/src -Fu/path/to/Paravel/vendor/arti-lnet/src \
+  -Fi/path/to/Paravel/vendor/arti-lnet/src Notes.dpr
 ```
 
 아띠 스튜디오의 명령 `arti`를 쓰면 저장소를 직접 받지 않아도 됩니다. 프로젝트 폴더에서 실행하면 Paravel의 버전을 `arti.json`과 `arti.lock`에 고정하고, 검색 경로를 `arti.cfg`에 적습니다([패키지 설치](https://github.com/SaAkSin/arti-studio/blob/main/docs/arti.md)).

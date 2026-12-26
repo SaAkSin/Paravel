@@ -9,5 +9,8 @@
     "다른 서버의 계정으로 로그인하면 OpenSSL의 libcrypto",
     "윈도우즈에서는 이 DLL들을 실행 파일 옆에 두기. SQLite는 윈도우즈에 있는 것을 씀"
   ],
-  "units": ["src", "vendor/lnet"]
+  "units": ["src"],
+  "dependencies": {
+    "saaksin/arti-lnet": "0.6.7"
+  }
 }

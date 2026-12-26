@@ -17,7 +17,7 @@ Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL, MongoDB 가운�
 저장소를 받아 예제 `Notes`를 빌드합니다.
 
 ```sh
-git clone https://github.com/SaAkSin/Paravel.git
+git clone --recurse-submodules https://github.com/SaAkSin/Paravel.git
 cd Paravel
 scripts/build.sh examples/Notes/Notes.dpr
 ```
@@ -145,7 +145,7 @@ tests/run.sh
 
 ARTGRAMMER – [@SaAkSin](https://github.com/SaAkSin)
 
-Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것으로, LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다([LICENSE](vendor/lnet/LICENSE), [LICENSE.ADDON](vendor/lnet/LICENSE.ADDON)). `src/Paravel.LivewireScript.pas`에는 [Livewire](https://github.com/livewire/livewire) 4.4.13의 스크립트가 들어 있고, 그 안의 라이브러리까지 모두 MIT 라이선스입니다. 저작권 표시는 파일의 첫머리에 있습니다. Paravel은 Livewire의 공식 프로젝트가 아닙니다.
+Copyright 2026 ARTGRAMMER. MIT 라이선스입니다. 자세한 내용은 [LICENSE](LICENSE)에 있습니다. 함께 쓰는 네트워크 라이브러리 [arti-lnet](https://github.com/SaAkSin/arti-lnet)은 LGPL이며 프로그램에 링크해도 소스를 공개할 의무가 없다는 예외가 붙어 있습니다. `src/Paravel.LivewireScript.pas`에는 [Livewire](https://github.com/livewire/livewire) 4.4.13의 스크립트가 들어 있고, 그 안의 라이브러리까지 모두 MIT 라이선스입니다. 저작권 표시는 파일의 첫머리에 있습니다. Paravel은 Livewire의 공식 프로젝트가 아닙니다.
 
 <https://github.com/SaAkSin/Paravel>
 
