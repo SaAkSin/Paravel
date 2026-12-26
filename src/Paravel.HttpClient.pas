@@ -57,9 +57,11 @@ type
     function Json(const Path: string = ''): TData;
     { '' without it. Of several with one name it is the last. }
     function Header(const Name: string): string;
-    { Raises EHttpFailed when it has failed, or returns the same answer }
+    { Raises EHttpFailed when it has failed, or returns the same answer. In a pool it can also be
+      EHttpConnection. }
     function Throw: IHttpResponse;
   end;
+  THttpResponses = array of IHttpResponse;
 
   { Gets an answer in the parts in which it comes, which can end in the middle of a letter }
   THttpReceiver = function(const Part: string): Boolean of object;
@@ -118,6 +120,20 @@ type
     function Send(const Method, Url: string): IHttpResponse;
   end;
 
+  { Several requests at the same time:
+
+      Answers := Http.Pool
+        .Add('GET', 'https://example.com/one')
+        .Add('POST', 'https://example.com/two', Http.WithToken(Token).WithBody(Text, 'text/plain'))
+        .Send; }
+  IHttpPool = interface
+    { Request has everything besides the address. Without it, nothing is special. }
+    function Add(const Method, Url: string; const Request: IHttpRequest = nil): IHttpPool;
+    { Waits for all of them. The answers are in the order of Add. One that has not come is failed
+      and has the status 0, and its Throw says why. A receiver runs in another thread. }
+    function Send: THttpResponses;
+  end;
+
   Http = class
   public
     class function Request: IHttpRequest; static;
@@ -143,6 +159,7 @@ type
     class function Put(const Url: string; const Data: array of TData): IHttpResponse; static;
     class function Patch(const Url: string; const Data: array of TData): IHttpResponse; static;
     class function Delete(const Url: string): IHttpResponse; static;
+    class function Pool: IHttpPool; static;
 
     { For tests: every request gets an empty answer with 200. }
     class procedure Fake; overload; static;
@@ -168,6 +185,8 @@ type
   private
     FStatus: Integer;
     FBody, FHeaders, FUrl: string;
+    { Why there is no answer }
+    FProblem: string;
   public
     function Status: Integer;
     function Successful: Boolean;
@@ -319,7 +338,7 @@ end;
 
 function THttpResponse.Failed: Boolean;
 begin
-  Result := FStatus >= 400;
+  Result := (FStatus >= 400) or (FStatus = 0);
 end;
 
 function THttpResponse.ClientError: Boolean;
@@ -365,6 +384,8 @@ var
 begin
   Result := Self;
   if not Failed then Exit;
+  if FStatus = 0 then
+    raise EHttpConnection.Create(FProblem);
   Error := EHttpFailed.CreateFmt('%s answered with %d: %s', [FUrl, FStatus, CharCopy(FBody, 1, 200)]);
   Error.FStatus := FStatus;
   Error.FBody := FBody;
@@ -928,7 +949,138 @@ begin
   Result := SendData('DELETE', Url, MapOf(Data));
 end;
 
+{ THttpPool }
+
+type
+  { One request of a pool }
+  TPoolJob = class
+  private
+    FRequest: IHttpRequest;
+    FMethod, FUrl: string;
+    FAnswer: IHttpResponse;
+    { What is wrong with the request itself }
+    FError: TObject;
+  public
+    destructor Destroy; override;
+    procedure Run;
+  end;
+
+  THttpPool = class(TInterfacedObject, IHttpPool)
+  private
+    FJobs: array of TPoolJob;
+    procedure RunTogether;
+  public
+    destructor Destroy; override;
+    function Add(const Method, Url: string; const Request: IHttpRequest): IHttpPool;
+    function Send: THttpResponses;
+  end;
+
+destructor TPoolJob.Destroy;
+begin
+  FError.Free;
+  inherited Destroy;
+end;
+
+procedure TPoolJob.Run;
+var
+  Missing: THttpResponse;
+begin
+  try
+    FAnswer := FRequest.Send(FMethod, FUrl);
+  except
+    on E: EHttpConnection do
+    begin
+      Missing := THttpResponse.Create;
+      Missing.FProblem := E.Message;
+      FAnswer := Missing;
+    end;
+    on E: Exception do
+      FError := TObject(AcquireExceptionObject);
+  end;
+end;
+
+function RunJob(Job: Pointer): PtrInt;
+begin
+  TPoolJob(Job).Run;
+  Result := 0;
+end;
+
+destructor THttpPool.Destroy;
+var
+  Job: TPoolJob;
+begin
+  for Job in FJobs do
+    Job.Free;
+  inherited Destroy;
+end;
+
+function THttpPool.Add(const Method, Url: string; const Request: IHttpRequest): IHttpPool;
+var
+  Job: TPoolJob;
+begin
+  Job := TPoolJob.Create;
+  Job.FMethod := Method;
+  Job.FUrl := Url;
+  Job.FRequest := Request;
+  if Request = nil then
+    Job.FRequest := Http.Request;
+  SetLength(FJobs, Length(FJobs) + 1);
+  FJobs[High(FJobs)] := Job;
+  Result := Self;
+end;
+
+procedure THttpPool.RunTogether;
+var
+  { TThread would let the main thread wait in steps of a tenth of a second. }
+  Threads: array of TThreadID;
+  I: Integer;
+begin
+  Threads := nil;
+  SetLength(Threads, Length(FJobs));
+  for I := 0 to High(FJobs) do
+  begin
+    Threads[I] := BeginThread(RunJob, FJobs[I]);
+    { When the system has no more threads }
+    if Threads[I] = TThreadID(0) then
+      FJobs[I].Run;
+  end;
+  for I := 0 to High(Threads) do
+    if Threads[I] <> TThreadID(0) then
+    begin
+      WaitForThreadTerminate(Threads[I], 0);
+      CloseThread(Threads[I]);
+    end;
+end;
+
+function THttpPool.Send: THttpResponses;
+var
+  Error: TObject;
+  I: Integer;
+begin
+  Result := nil;
+  { A test has to know which answer goes where. }
+  if Faking then
+    for I := 0 to High(FJobs) do
+      FJobs[I].Run
+  else
+    RunTogether;
+  SetLength(Result, Length(FJobs));
+  for I := 0 to High(FJobs) do
+  begin
+    Error := FJobs[I].FError;
+    FJobs[I].FError := nil;
+    if Error <> nil then
+      raise Error;
+    Result[I] := FJobs[I].FAnswer;
+  end;
+end;
+
 { Http }
+
+class function Http.Pool: IHttpPool;
+begin
+  Result := THttpPool.Create;
+end;
 
 class function Http.Request: IHttpRequest;
 begin
