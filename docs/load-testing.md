@@ -100,7 +100,9 @@ libcurl이 필요합니다. 기본값으로는 약 40초 걸립니다.
 | `slower` | 1 | 서버의 CPU가 이 컴퓨터보다 몇 배 느린지 |
 | `budget` | 0 | 한 달 예산. 0이면 확인하지 않습니다. |
 
-`--json`은 결과를 JSON으로만 씁니다. `--url=https://staging.example.com --force`는 이미 떠 있는 서버에 부하를 겁니다. 이때는 그 서버의 CPU와 메모리를 알 수 없어서 속도와 전송량만 나옵니다. 모든 요청이 한 IP에서 가므로 `throttle`이 있는 주소는 429로 실패할 수 있습니다.
+`--json`은 결과를 JSON으로만 씁니다. `--json-lines`는 [진행하는 대로](#다른-프로그램에서-실행하기) JSON을 한 줄씩 씁니다.
+
+`--url=https://staging.example.com --force`는 이미 떠 있는 서버에 부하를 겁니다. 이때는 그 서버의 CPU와 메모리를 알 수 없어서 속도와 전송량만 나옵니다. 모든 요청이 한 IP에서 가므로 `throttle`이 있는 주소는 429로 실패할 수 있습니다.
 
 ## 자동으로 확인하기
 
@@ -109,6 +111,20 @@ libcurl이 필요합니다. 기본값으로는 약 40초 걸립니다.
 ```sh
 bin/Notes load:test --users=16 --p95=200 --budget=15 && ./deploy.sh
 ```
+
+## 다른 프로그램에서 실행하기
+
+`--json-lines`를 붙이면 일이 있을 때마다 JSON 한 줄을 바로 씁니다. `event`가 무엇인지 알려 줍니다.
+
+| `event` | 언제 | 값 |
+| --- | --- | --- |
+| `start` | 시작할 때 | `url`, `steps`, 예정된 `users`의 목록, `seconds`, `p95`, `errors`, `month`, `budget`, `currency` |
+| `idle` | 요청이 없을 때를 잰 뒤. `--url`이면 없습니다 | `cpuPercent`, `memoryMB` |
+| `stage` | 단계가 끝날 때마다 | `users`, `requests`, `failed`, `perSecond`, `averageMs`, `p95Ms`, `bytesPerRequest`, `cpuMsPerRequest`, `memoryMB`, `stepsP95Ms`, 실패가 있으면 마지막 `error` |
+| `result` | 끝났을 때 | `--json`과 같은 내용 |
+| `error` | 시작하지 못했거나 도중에 멈췄을 때 | `message` |
+
+기준을 넘었을 때와 `error`일 때 종료 코드는 1입니다. `SIGTERM`이나 `Ctrl+C`로 멈추면 시험용 서버와 복사본을 정리하고 끝납니다.
 
 ## 비용을 계산하는 방법
 
@@ -146,4 +162,4 @@ bin/Notes load:test --users=16 --p95=200 --budget=15 && ./deploy.sh
 - 부하를 거는 쪽도 같은 컴퓨터의 CPU를 씁니다. 그래서 `Requests/s`는 실제 한계보다 작을 수 있습니다. 비용은 서버 프로그램이 쓴 CPU만으로 계산합니다.
 - 큰 서버의 요청 수는 CPU만 보고 늘린 값입니다. SQLite는 한 번에 하나만 쓰므로 쓰기가 많으면 그만큼 늘지 않습니다.
 - MySQL, PostgreSQL, MongoDB와 앞에 둔 nginx, `queue:work`가 쓰는 것은 들어 있지 않습니다.
-- 자료를 더하는 시나리오에서는 자료가 쌓이면서 뒤의 단계가 느려질 수 있습니다. 목록에 페이지를 나누지 않은 화면을 찾는 데 도움이 됩니다.
+- 자료를 더하는 시나리오는 단계마다 SQLite의 새 복사본으로 시작합니다. 그래도 한 단계 안에서는 자료가 쌓이므로, 페이지를 나누지 않은 목록이 있으면 `seconds`가 길수록 비용이 크게 나옵니다. 다른 데이터베이스에서는 단계를 넘어 계속 쌓입니다.

@@ -139,6 +139,8 @@ type
     Id: Integer;
     constructor Create(const Directory: string; Port: Integer);
     destructor Destroy; override;
+    { Ends the server. All open requests to it end as well. }
+    procedure Finish;
     property Ended: Boolean read FEnded;
   end;
 
@@ -207,7 +209,7 @@ begin
     if Pos('=', Name) > 0 then
       Name := Copy(Name, 1, Pos('=', Name) - 1);
     { The two others are only for the file. }
-    if (IndexStr(Name, ['file', 'url', 'json', 'force']) < 0) and
+    if (IndexStr(Name, ['file', 'url', 'json', 'json-lines', 'force']) < 0) and
       (not IsKnown(Name) or (Name = 'steps') or (Name = 'prices')) then
       raise EParavel.CreateFmt('The load test has no option --%s.', [Name]);
   end;
@@ -639,12 +641,18 @@ end;
 
 destructor TOwnServer.Destroy;
 begin
+  Finish;
+  inherited Destroy;
+end;
+
+procedure TOwnServer.Finish;
+begin
   Terminate;
   if not Suspended then
     WaitFor;
   if FProcess <> nil then
     FProcess.Stop(5);
-  inherited Destroy;
+  FProcess := nil;
 end;
 
 procedure TOwnServer.Execute;
@@ -694,6 +702,8 @@ begin
   Start := GetTickCount64;
   repeat
     Sleep(EnsureRange(Milliseconds - Int64(GetTickCount64 - Start), 1, 100));
+    { Ctrl+C reaches both programs. }
+    if Stopped then Exit;
     if (Server <> nil) and Server.Ended then
       raise EParavel.Create('The server for the test has ended. Its last error may be in storage/logs.');
     Usage(Server, Cpu, Memory);
@@ -723,6 +733,9 @@ begin
       Visitors[I] := TVisitor.Create(False);
     Result.Memory := Watch(Server, Round(Seconds * 1000));
     StageEnds := True;
+    { Nobody waits for slow answers then. }
+    if Stopped and (Server <> nil) then
+      Server.Finish;
     for Visitor in Visitors do
       Visitor.WaitFor;
     Passed := Max(GetTickCount64 - Start, 1) / 1000;
@@ -790,12 +803,19 @@ begin
   RemoveDir(ExcludeTrailingPathDelimiter(Directory));
 end;
 
+function StepsWrite: Boolean;
+var
+  Step: TStep;
+begin
+  Result := False;
+  for Step in Steps do
+    Result := Result or (Step.Method <> 'GET');
+end;
+
 { Load on a server that others use, or data that nobody can bring back }
 procedure CheckAllowed(const Args: TStringArray; const Url: string);
 var
   Host, Name: string;
-  Step: TStep;
-  Writes: Boolean;
 begin
   if HasOption(Args, 'force') then Exit;
   if Url <> '' then
@@ -812,10 +832,7 @@ begin
   if Application.IsProduction then
     raise EParavel.Create('APP_ENV is production. The test takes the processor from the server ' +
       'that runs here. Add --force to do it anyway.');
-  Writes := False;
-  for Step in Steps do
-    Writes := Writes or (Step.Method <> 'GET');
-  if Writes and ((DatabaseFile = '') or (Env('MONGODB_URI') <> '')) then
+  if StepsWrite and ((DatabaseFile = '') or (Env('MONGODB_URI') <> '')) then
     raise EParavel.Create('The steps write into the database of .env. Name another one in the ' +
       'environment, such as DB_DATABASE=load_test, and add --force.');
 end;
@@ -854,13 +871,34 @@ begin
     Result['cpuMsPerRequest'] := Stage.Cpu * 1000;
     Result['memoryMB'] := Stage.Memory / 1024 / 1024;
   end;
+  if Stage.LastError <> '' then
+    Result['error'] := Stage.LastError;
   Slow := TData.List;
   for I := 0 to High(Stage.StepTimes) do
     Slow.Add(Stage.StepTimes[I]);
   Result['stepsP95Ms'] := Slow;
 end;
 
-procedure RunLoadTest(const Args: TStringArray);
+{ One line for each step of the test, for a program that shows it while it runs }
+procedure SayEvent(const Name: string; const Data: TData);
+var
+  Line: TData;
+  I: Integer;
+begin
+  Line := TData.Map;
+  Line['event'] := Name;
+  for I := 0 to Data.Count - 1 do
+    Line[Data.KeyAt(I)] := Data.At(I);
+  Say(ToJson(Line, False, False));
+end;
+
+{ 1, 2, 4 and so on, and Most as the last one }
+function NextUsers(Users, Most: Integer): Integer;
+begin
+  Result := Min(Users * 2, Most);
+end;
+
+procedure DoLoadTest(const Args: TStringArray; Lines: Boolean);
 var
   Settings, Report, Stages, Problems, Row, Cost, Prices: TData;
   Server: TOwnServer;
@@ -874,6 +912,38 @@ var
   Start: QWord;
   Users, MostUsers, I, Width: Integer;
   Quiet: Boolean;
+  Name: string;
+
+  procedure StartServer;
+  var
+    Port: Integer;
+  begin
+    FreeAndNil(Server);
+    DeleteDirectory(Directory);
+    ForceDirectories(Directory);
+    Port := FreePort;
+    Server := TOwnServer.Create(Directory, Port);
+    BaseUrl := 'http://127.0.0.1:' + IntToStr(Port);
+  end;
+
+  { What one stage has written would make the next one slower: longer lists, for example. So each
+    stage begins with the same data. }
+  procedure StartAgain;
+  var
+    Client: TClient;
+    I: Integer;
+  begin
+    if (Server = nil) or (Stages.Count = 0) or not StepsWrite or (DatabaseFile = '') then Exit;
+    StartServer;
+    { The first requests read the views. }
+    Client := TClient.Create;
+    try
+      for I := 0 to High(Steps) do
+        Client.Ask(Steps[I]);
+    finally
+      Client.Free;
+    end;
+  end;
 
   procedure Tell(const Text: string = '');
   begin
@@ -882,7 +952,7 @@ var
   end;
 
 begin
-  Quiet := HasOption(Args, 'json');
+  Quiet := Lines or HasOption(Args, 'json');
   FileName := Option(Args, 'file', '');
   Json := '';
   if FileName <> '' then
@@ -925,10 +995,7 @@ begin
     begin
       { Next to the real files, so that the disk is the same }
       Directory := BasePath('storage/load-test-' + RandomToken(6)) + DirectorySeparator;
-      ForceDirectories(Directory);
-      I := FreePort;
-      Server := TOwnServer.Create(Directory, I);
-      BaseUrl := 'http://127.0.0.1:' + IntToStr(I);
+      StartServer;
       Tell('Load test of a server that was started for it');
     end
     else
@@ -937,6 +1004,27 @@ begin
       Tell('Load test of ' + Url);
     end;
     Report['url'] := Url;
+    MostUsers := Round(Settings['users'].AsFloat);
+    if Lines then
+    begin
+      Row := TData.Map;
+      Row['url'] := Url;
+      Row['steps'] := TData.List;
+      for I := 0 to High(Steps) do
+        Row['steps'].Add(StepName(Steps[I]));
+      Row['users'] := TData.List;
+      Users := 1;
+      Row['users'].Add(Users);
+      while Users < MostUsers do
+      begin
+        Users := NextUsers(Users, MostUsers);
+        Row['users'].Add(Users);
+      end;
+      for Name in ['seconds', 'p95', 'errors', 'month', 'budget'] do
+        Row[Name] := Settings[Name];
+      Row['currency'] := Prices['currency'];
+      SayEvent('start', Row);
+    end;
     Tell;
 
     { Each step once. A test of pages with errors would be worth nothing. }
@@ -972,21 +1060,32 @@ begin
       Report['idleCpuPercent'] := Needs.Idle * 100;
       Tell(Format('  Without requests: %s%% of a processor, %s MB of memory', [
         Number(Needs.Idle * 100, 1), Number(Memory / 1024 / 1024)]));
+      if Lines then
+      begin
+        Row := TData.Map;
+        Row['cpuPercent'] := Needs.Idle * 100;
+        Row['memoryMB'] := Memory / 1024 / 1024;
+        SayEvent('idle', Row);
+      end;
       Tell;
     end;
 
     Tell('  Users  Requests/s   Average       95%  Errors' +
       IfThen(Server <> nil, '  CPU/request   Memory'));
-    MostUsers := Round(Settings['users'].AsFloat);
     Users := 1;
     Good := Default(TStage);
     repeat
+      StartAgain;
+      CheckStopped;
       Stage := RunStage(Server, Users, Settings['seconds'].AsFloat);
       Tell(Format('  %5d  %10s  %5s ms  %5s ms  %5s%%', [Users, Number(Stage.Rate, 0),
         Number(Stage.Average, 1), Number(Stage.P95, 1), Number(Stage.Failed / Stage.Count * 100, 1)]) +
         IfThen(Server <> nil, Format('  %8s ms  %4s MB', [Number(Stage.Cpu * 1000, 2),
         Number(Stage.Memory / 1024 / 1024)])));
-      Stages.Add(StageData(Stage, Server <> nil));
+      Row := StageData(Stage, Server <> nil);
+      Stages.Add(Row);
+      if Lines then
+        SayEvent('stage', Row);
       Problem := '';
       if Stage.Failed / Stage.Count * 100 > Settings['errors'].AsFloat then
         Problem := Format('%s%% of the requests failed with %d users at once. The last one: %s',
@@ -1001,7 +1100,7 @@ begin
       else
         Good := Stage;
       if Users = MostUsers then Break;
-      Users := Min(Users * 2, MostUsers);
+      Users := NextUsers(Users, MostUsers);
     until Problem <> '';
     Tell;
     if Good.Users > 0 then
@@ -1070,7 +1169,9 @@ begin
     end;
     Report['problems'] := Problems;
     Report['passed'] := Problems.Count = 0;
-    if Quiet then
+    if Lines then
+      SayEvent('result', Report)
+    else if Quiet then
       Say(ToJson(Report, True, False))
     else
       for I := 0 to Problems.Count - 1 do
@@ -1083,6 +1184,28 @@ begin
     Server.Free;
     if Directory <> '' then
       DeleteDirectory(Directory);
+  end;
+end;
+
+procedure RunLoadTest(const Args: TStringArray);
+var
+  Data: TData;
+begin
+  if not HasOption(Args, 'json-lines') then
+  begin
+    DoLoadTest(Args, False);
+    Exit;
+  end;
+  try
+    DoLoadTest(Args, True);
+  except
+    on E: Exception do
+    begin
+      Data := TData.Map;
+      Data['message'] := E.Message;
+      SayEvent('error', Data);
+      ExitCode := 1;
+    end;
   end;
 end;
 
