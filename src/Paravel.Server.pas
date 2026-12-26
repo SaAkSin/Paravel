@@ -160,6 +160,8 @@ type
     FBellIn, FBellOut: THandle;
     FBusy: Integer;
     FHasBell, FStop: Boolean;
+    { When CloseIdle comes next }
+    FNextCheck: QWord;
     FError: string;
     procedure SocketAccepted(Socket: TLSocket);
     procedure SocketReceived(Socket: TLSocket);
@@ -219,11 +221,16 @@ const
   { A silent websocket is asked whether it is still there, and closed without an answer. }
   PingTime = 30 * 1000;
   SilentTime = 75 * 1000;
+  { Between two looks for connections that are late }
+  CheckTime = 250;
 
 type
-  { Waits for the sockets with poll. The version of lNet for Linux can leave
-    connections waiting when several come at once, and it writes outside of its
-    lists on the Mac when there are many. This one is the same everywhere. }
+  {$if defined(LINUX)}
+  TServerEventer = TLEpollEventer;
+  {$elseif defined(BSD)}
+  TServerEventer = TLKQueueEventer;
+  {$else}
+  { lNet has only select for Windows, which takes no more than 64 sockets. }
   TPollEventer = class(TLEventer)
   private
     FTimeout: Integer;
@@ -235,6 +242,9 @@ type
   public
     function CallAction: Boolean; override;
   end;
+
+  TServerEventer = TPollEventer;
+  {$endif}
 
   TClientState = (csHead, csBody, csChunkHead, csChunkData, csTrailer, csBusy, csSending,
     csSocket, csClosing);
@@ -579,6 +589,8 @@ begin
   inherited Destroy;
 end;
 
+{$ifdef WINDOWS}
+
 { TPollEventer }
 
 function TPollEventer.GetTimeout: Integer;
@@ -651,6 +663,8 @@ begin
     FreeHandles;
   end;
 end;
+
+{$endif}
 
 { TClient }
 
@@ -1163,6 +1177,7 @@ begin
   if Length(FOutput) - FSent + Length(Text) > SocketOutputLimit then
   begin
     FDrop := True;
+    FServer.FNextCheck := 0;
     Exit;
   end;
   if FSent > 0 then
@@ -1382,7 +1397,7 @@ begin
     raise EServer.Create('The server could not make a pair of sockets.');
   FTcp := TLTcp.Create(nil);
   FTcp.SocketClass := TClient;
-  FTcp.EventerClass := TPollEventer;
+  FTcp.EventerClass := TServerEventer;
   { On Windows, this would let two programs use the same port at the same time. A port that was
     just in use is free there without it. }
   {$ifndef WINDOWS}
@@ -1450,7 +1465,12 @@ begin
   while not FStop do
   begin
     FTcp.CallAction;
-    CloseIdle;
+    { This looks at every connection, so not after each event. }
+    if GetTickCount64 >= FNextCheck then
+    begin
+      FNextCheck := GetTickCount64 + CheckTime;
+      CloseIdle;
+    end;
     FreeRetired;
   end;
   { Requests that have begun get their answers. }
