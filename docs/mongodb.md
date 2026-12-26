@@ -15,8 +15,6 @@ MONGODB_DATABASE=blog
 
 `MONGODB_URI`에는 [MongoDB의 주소](https://www.mongodb.com/docs/manual/reference/connection-string/)에 적을 수 있는 것을 모두 적을 수 있습니다. 데이터베이스의 이름이 주소에 있으면 `MONGODB_DATABASE`는 필요 없습니다.
 
-`MONGODB_URI`가 없고 `DB_CONNECTION=mongodb`이면 Laravel 프로젝트의 이름을 그대로 읽습니다: `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_AUTHENTICATION_DATABASE`(적지 않으면 `admin`), `DB_TLS`, `DB_TLS_CA_FILE`.
-
 MongoDB의 C 드라이버가 있어야 합니다. 처음 쓸 때 읽습니다.
 
 | 운영체제 | 설치 |
@@ -36,13 +34,13 @@ MongoDB의 C 드라이버가 있어야 합니다. 처음 쓸 때 읽습니다.
 uses
   Paravel.Mongo;
 
-Laws := Mongo.Collection('laws').Where('status', 'approved').OrderBy('title').Get;
+Posts := Mongo.Collection('posts').Where('status', 'published').OrderBy('title').Get;
 
-for Law in Mongo.Collection('laws').WhereIn('kind', ['법률', '대통령령']).Cursor do
-  WriteLn(Law['title'].AsString, ' ', Law.Get('source.date').AsString);
+for Post in Mongo.Collection('posts').WhereIn('kind', ['news', 'notice']).Cursor do
+  WriteLn(Post['title'].AsString, ' ', Post.Get('source.date').AsString);
 
-Law := Mongo.Collection('laws').FindOrFail(Request.Param('law'));
-Page := Mongo.Collection('laws').OrderByDesc('_id').Paginate(20);
+Post := Mongo.Collection('posts').FindOrFail(Request.Param('post'));
+Page := Mongo.Collection('posts').OrderByDesc('_id').Paginate(20);
 ```
 
 - `Get`은 목록을, `Cursor`는 하나씩 차례로 돌려줍니다. 문서가 많으면 `Cursor`를 씁니다. `First`는 없으면 `NULL`이고, `FirstOrFail`과 `FindOrFail`은 404 페이지가 됩니다.
@@ -52,7 +50,7 @@ Page := Mongo.Collection('laws').OrderByDesc('_id').Paginate(20);
 - `Aggregate`는 파이프라인을 실행합니다. 앞에 적은 조건이 첫 단계가 됩니다.
 
 ```pascal
-for Row in Mongo.Collection('laws').Where('status', 'approved')
+for Row in Mongo.Collection('posts').Where('status', 'published')
   .Aggregate([ParseJson('{"$group": {"_id": "$kind", "count": {"$sum": 1}}}')]) do
   WriteLn(Row['_id'].AsString, ' ', Row['count'].AsString);
 ```
@@ -60,10 +58,10 @@ for Row in Mongo.Collection('laws').Where('status', 'approved')
 ## 쓰기
 
 ```pascal
-Id := Mongo.Collection('laws').Insert(['title', '약사법', 'created_at', Now]);
+Id := Mongo.Collection('posts').Insert(['title', '첫 글', 'created_at', Now]);
 
-Mongo.Collection('laws').Where('_id', Id).UpdateOne(Pairs(['title', '의료법']));
-Mongo.Collection('laws').Where('_id', Id).UpdateOne(Pairs(['$unset', Pairs(['draft', ''])]));
+Mongo.Collection('posts').Where('_id', Id).UpdateOne(Pairs(['title', '고친 글']));
+Mongo.Collection('posts').Where('_id', Id).UpdateOne(Pairs(['$unset', Pairs(['draft', ''])]));
 
 Mongo.Collection('settings').Where('key', 'theme').UpdateOne(Pairs(['value', 'dark']), True);
 ```
@@ -75,10 +73,10 @@ Mongo.Collection('settings').Where('key', 'theme').UpdateOne(Pairs(['value', 'da
 - `created_at`과 `updated_at`은 저절로 바뀌지 않습니다.
 
 ```pascal
-Mongo.Collection('laws').CreateIndex(Pairs(['law_id', 1]), Pairs(['unique', True]));
+Mongo.Collection('posts').CreateIndex(Pairs(['slug', 1]), Pairs(['unique', True]));
 
 try
-  Mongo.Collection('laws').Insert(['law_id', '001234']);
+  Mongo.Collection('posts').Insert(['slug', 'hello']);
 except
   on E: EMongo do
     if not E.IsDuplicate then raise;
@@ -99,7 +97,7 @@ end;
 
 - `_id`를 `Where`나 `Find`에서 24글자의 16진수와 비교하면 ObjectId로 바꿉니다. 다른 필드와 `Matching`에서는 `ObjectId('...')`를 직접 적습니다.
 - ObjectId 두 개는 `A.AsString = B.AsString`으로 비교합니다.
-- `ObjectId`는 새 id를, `MongoRegex('^약', 'i')`는 정규식을, `MongoBinary`는 이진 자료를 만듭니다. 입력으로 정규식을 만들 때는 `QuoteRegex`를 씁니다.
+- `ObjectId`는 새 id를, `MongoRegex('^첫', 'i')`는 정규식을, `MongoBinary`는 이진 자료를 만듭니다. 입력으로 정규식을 만들 때는 `QuoteRegex`를 씁니다.
 - ObjectId처럼 객체인 값은 요청이나 명령이 끝나면 사라집니다. 더 오래 둘 때는 `AsString`을 저장합니다.
 
 ## 테스트

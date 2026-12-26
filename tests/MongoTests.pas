@@ -170,18 +170,18 @@ begin
   end;
 end;
 
-function Laws: IMongoQuery;
+function Posts: IMongoQuery;
 begin
-  Result := Mongo.Collection('laws');
+  Result := Mongo.Collection('posts');
 end;
 
 function Titles(const Query: IMongoQuery): string;
 var
-  Law: TData;
+  Post: TData;
 begin
   Result := '';
-  for Law in Query.OrderBy('no').Cursor do
-    Result := Result + Law['title'].AsString;
+  for Post in Query.OrderBy('no').Cursor do
+    Result := Result + Post['title'].AsString;
 end;
 
 procedure TestWrites;
@@ -189,93 +189,93 @@ var
   Id, Doc, Ids: TData;
   Outcome: TMongoResult;
 begin
-  Id := Laws.Insert(['title', 'A', 'no', 1, 'tags', ParseJson('["x", "y"]')]);
+  Id := Posts.Insert(['title', 'A', 'no', 1, 'tags', ParseJson('["x", "y"]')]);
   Check(IsObjectId(Id), 'the new id');
-  CheckEquals('_id', Laws.First.KeyAt(0), 'the id comes first');
-  Ids := Laws.InsertMany([Pairs(['title', 'B', 'no', 2]), Pairs(['_id', 'own', 'title', 'C', 'no', 3]),
+  CheckEquals('_id', Posts.First.KeyAt(0), 'the id comes first');
+  Ids := Posts.InsertMany([Pairs(['title', 'B', 'no', 2]), Pairs(['_id', 'own', 'title', 'C', 'no', 3]),
     Pairs(['title', 'D', 'no', 4, 'gone', TData.Null])]);
   CheckEquals('own', Ids.At(1).AsString, 'an id of its own');
-  CheckEquals(4, Laws.Count, 'the number of documents');
+  CheckEquals(4, Posts.Count, 'the number of documents');
 
-  CheckEquals('A', Laws.Find(Id)['title'].AsString, 'Find');
-  CheckEquals('A', Laws.Find(Id.AsString)['title'].AsString, 'Find with a text');
-  CheckEquals('C', Laws.Find('own')['title'].AsString, 'Find with an id of its own');
-  Check(Laws.Find('0123456789abcdefabcdef01').IsNull, 'Find without a document');
+  CheckEquals('A', Posts.Find(Id)['title'].AsString, 'Find');
+  CheckEquals('A', Posts.Find(Id.AsString)['title'].AsString, 'Find with a text');
+  CheckEquals('C', Posts.Find('own')['title'].AsString, 'Find with an id of its own');
+  Check(Posts.Find('0123456789abcdefabcdef01').IsNull, 'Find without a document');
   try
-    Laws.FindOrFail('nobody');
+    Posts.FindOrFail('nobody');
     Check(False, 'FindOrFail found something');
   except
     on EModelNotFound do Check(True, 'FindOrFail');
   end;
 
   { The condition decides whether something happens. }
-  Outcome := Laws.Where('_id', Id).Where('no', 1).UpdateOne(Pairs(['no', 10, 'deep.er', 5]));
+  Outcome := Posts.Where('_id', Id).Where('no', 1).UpdateOne(Pairs(['no', 10, 'deep.er', 5]));
   Check((Outcome.Matched = 1) and (Outcome.Modified = 1) and Outcome.UpsertedId.IsNull, 'UpdateOne');
-  Outcome := Laws.Where('_id', Id).Where('no', 1).UpdateOne(Pairs(['no', 11]));
+  Outcome := Posts.Where('_id', Id).Where('no', 1).UpdateOne(Pairs(['no', 11]));
   Check((Outcome.Matched = 0) and (Outcome.Modified = 0), 'UpdateOne without a document');
-  Outcome := Laws.Where('_id', Id).UpdateOne(Pairs(['no', 10]));
+  Outcome := Posts.Where('_id', Id).UpdateOne(Pairs(['no', 10]));
   Check((Outcome.Matched = 1) and (Outcome.Modified = 0), 'UpdateOne without a difference');
-  CheckEquals(5, Laws.Where('_id', Id).Value('deep.er').AsInteger, 'Value');
-  Laws.Where('_id', Id).UpdateOne(Pairs(['$unset', Pairs(['deep', '']), '$set', Pairs(['no', 1])]));
-  Check(not Laws.Find(Id).Has('deep'), '$unset');
+  CheckEquals(5, Posts.Where('_id', Id).Value('deep.er').AsInteger, 'Value');
+  Posts.Where('_id', Id).UpdateOne(Pairs(['$unset', Pairs(['deep', '']), '$set', Pairs(['no', 1])]));
+  Check(not Posts.Find(Id).Has('deep'), '$unset');
   { A pipeline can use other fields. }
-  Laws.Where('_id', Id).UpdateOne(ParseJson('[{"$set": {"copy": "$title"}}]'));
-  CheckEquals('A', Laws.Find(Id)['copy'].AsString, 'a pipeline that changes');
+  Posts.Where('_id', Id).UpdateOne(ParseJson('[{"$set": {"copy": "$title"}}]'));
+  CheckEquals('A', Posts.Find(Id)['copy'].AsString, 'a pipeline that changes');
 
-  Outcome := Laws.Where('title', 'E').UpdateOne(Pairs(['no', 5]), True);
+  Outcome := Posts.Where('title', 'E').UpdateOne(Pairs(['no', 5]), True);
   Check(IsObjectId(Outcome.UpsertedId), 'the id of an upsert');
-  CheckEquals('E', Laws.Find(Outcome.UpsertedId)['title'].AsString, 'an upsert has the condition');
-  CheckEquals(2, Laws.Where('no', '>=', 4).Update(['late', True]), 'Update');
-  CheckEquals(2, Laws.Where('late', True).Increment('votes', 3), 'Increment');
-  CheckEquals(6, Laws.Where('no', 5).FindAndUpdate(Pairs(['$inc', Pairs(['votes', 3])]))['votes']
+  CheckEquals('E', Posts.Find(Outcome.UpsertedId)['title'].AsString, 'an upsert has the condition');
+  CheckEquals(2, Posts.Where('no', '>=', 4).Update(['late', True]), 'Update');
+  CheckEquals(2, Posts.Where('late', True).Increment('votes', 3), 'Increment');
+  CheckEquals(6, Posts.Where('no', 5).FindAndUpdate(Pairs(['$inc', Pairs(['votes', 3])]))['votes']
     .AsInteger, 'FindAndUpdate');
-  CheckEquals(6, Laws.Where('no', 5).FindAndUpdate(Pairs(['votes', 1]), False)['votes'].AsInteger,
+  CheckEquals(6, Posts.Where('no', 5).FindAndUpdate(Pairs(['votes', 1]), False)['votes'].AsInteger,
     'FindAndUpdate with the old document');
-  Check(Laws.Where('no', 77).FindAndUpdate(Pairs(['votes', 1])).IsNull,
+  Check(Posts.Where('no', 77).FindAndUpdate(Pairs(['votes', 1])).IsNull,
     'FindAndUpdate without a document');
 
-  Outcome := Laws.Where('no', 5).Replace(Pairs(['title', 'E', 'no', 6]));
-  Doc := Laws.Where('title', 'E').First;
+  Outcome := Posts.Where('no', 5).Replace(Pairs(['title', 'E', 'no', 6]));
+  Doc := Posts.Where('title', 'E').First;
   Check((Outcome.Modified = 1) and (Doc['no'].AsInteger = 6) and not Doc.Has('votes'), 'Replace');
-  Outcome := Laws.Where('_id', 'new').Replace(Pairs(['_id', 'new', 'no', 9]), True);
+  Outcome := Posts.Where('_id', 'new').Replace(Pairs(['_id', 'new', 'no', 9]), True);
   CheckEquals('new', Outcome.UpsertedId.AsString, 'Replace with an upsert');
-  CheckEquals(9, Laws.Where('_id', 'new').FindAndDelete['no'].AsInteger, 'FindAndDelete');
-  Check(Laws.Where('_id', 'new').DoesntExist, 'the document is gone');
+  CheckEquals(9, Posts.Where('_id', 'new').FindAndDelete['no'].AsInteger, 'FindAndDelete');
+  Check(Posts.Where('_id', 'new').DoesntExist, 'the document is gone');
 end;
 
 procedure TestReads;
 var
-  Law, Step: TData;
+  Post, Step: TData;
   Page: TPaginator;
   Text: string;
 begin
-  CheckEquals('ABCDE', Titles(Laws), 'all documents');
-  CheckEquals('BCD', Titles(Laws.WhereBetween('no', 2, 4)), 'WhereBetween');
-  CheckEquals('AD', Titles(Laws.Where('title', 'A').OrWhere('no', '>', 3).Where('no', '<', 5)),
+  CheckEquals('ABCDE', Titles(Posts), 'all documents');
+  CheckEquals('BCD', Titles(Posts.WhereBetween('no', 2, 4)), 'WhereBetween');
+  CheckEquals('AD', Titles(Posts.Where('title', 'A').OrWhere('no', '>', 3).Where('no', '<', 5)),
     'OrWhere is weaker than Where');
-  CheckEquals('AC', Titles(Laws.WhereIn('title', ['A', 'C', 'Z'])), 'WhereIn');
-  CheckEquals('BDE', Titles(Laws.WhereNotIn('title', ['A', 'C', 'Z'])), 'WhereNotIn');
-  CheckEquals('ABCDE', Titles(Laws.WhereNull('gone')), 'WhereNull');
-  CheckEquals('A', Titles(Laws.WhereNotNull('tags')), 'WhereNotNull');
-  CheckEquals('D', Titles(Laws.Where('gone', '$exists', True)), 'an operator');
-  CheckEquals('A', Titles(Laws.Where('tags', 'y')), 'a value in a list');
-  CheckEquals('A', Titles(Laws.Where('title', 'like', '%a%')), 'like');
-  CheckEquals('B', Titles(Laws.Where('title', 'regexp', MongoRegex('^b', 'i'))), 'regexp');
-  CheckEquals('C', Titles(Laws.WhereIn('_id', ['own', '0123456789abcdefabcdef01'])), 'ids');
-  CheckEquals('A', Titles(Laws.Matching(Pairs(['tags', Pairs(['$size', 2])]))), 'Matching');
+  CheckEquals('AC', Titles(Posts.WhereIn('title', ['A', 'C', 'Z'])), 'WhereIn');
+  CheckEquals('BDE', Titles(Posts.WhereNotIn('title', ['A', 'C', 'Z'])), 'WhereNotIn');
+  CheckEquals('ABCDE', Titles(Posts.WhereNull('gone')), 'WhereNull');
+  CheckEquals('A', Titles(Posts.WhereNotNull('tags')), 'WhereNotNull');
+  CheckEquals('D', Titles(Posts.Where('gone', '$exists', True)), 'an operator');
+  CheckEquals('A', Titles(Posts.Where('tags', 'y')), 'a value in a list');
+  CheckEquals('A', Titles(Posts.Where('title', 'like', '%a%')), 'like');
+  CheckEquals('B', Titles(Posts.Where('title', 'regexp', MongoRegex('^b', 'i'))), 'regexp');
+  CheckEquals('C', Titles(Posts.WhereIn('_id', ['own', '0123456789abcdefabcdef01'])), 'ids');
+  CheckEquals('A', Titles(Posts.Matching(Pairs(['tags', Pairs(['$size', 2])]))), 'Matching');
   { Input must not become an operator. }
-  CheckEquals('', Titles(Laws.Where('title', ParseJson('{"$ne": "x"}'))), 'a map as a value');
+  CheckEquals('', Titles(Posts.Where('title', ParseJson('{"$ne": "x"}'))), 'a map as a value');
   try
-    Laws.Where('title', 'near', 'x');
+    Posts.Where('title', 'near', 'x');
     Check(False, 'an unknown operator was accepted');
   except
     on EMongo do Check(True, 'an unknown operator');
   end;
-  CheckEquals('["E","D"]', ToJson(Laws.OrderByDesc('no').Limit(2).Pluck('title')), 'Pluck');
-  CheckEquals('["C"]', ToJson(Laws.OrderBy('no').Offset(2).Limit(1).Pluck('title')), 'Offset');
-  CheckEquals('{"_id":"own","title":"C"}', ToJson(Laws.Select(['title']).Find('own')), 'Select');
+  CheckEquals('["E","D"]', ToJson(Posts.OrderByDesc('no').Limit(2).Pluck('title')), 'Pluck');
+  CheckEquals('["C"]', ToJson(Posts.OrderBy('no').Offset(2).Limit(1).Pluck('title')), 'Offset');
+  CheckEquals('{"_id":"own","title":"C"}', ToJson(Posts.Select(['title']).Find('own')), 'Select');
 
-  Page := Laws.Where('no', '>', 1).OrderBy('no').Paginate(3, 2);
+  Page := Posts.Where('no', '>', 1).OrderBy('no').Paginate(3, 2);
   CheckEquals(4, Page.Total, 'the total of a page');
   CheckEquals(1, Page.DataCount, 'the length of a page');
   CheckEquals('E', Page.DataAt(0)['title'].AsString, 'the content of a page');
@@ -284,16 +284,16 @@ begin
   Check(TData(Page)['isEmpty'].AsBoolean = False, 'whether a page is empty');
 
   Text := '';
-  for Step in Laws.Where('no', '<', 4).Aggregate([ParseJson('{"$sort": {"no": -1}}'),
+  for Step in Posts.Where('no', '<', 4).Aggregate([ParseJson('{"$sort": {"no": -1}}'),
     ParseJson('{"$project": {"_id": 0, "name": {"$concat": ["$title", "!"]}}}')]) do
     Text := Text + ToJson(Step);
   CheckEquals('{"name":"C!"}{"name":"B!"}{"name":"A!"}', Text, 'Aggregate');
 
   { A loop that stops gives its connection back, and so does an error. }
-  for Law in Laws.Cursor do
+  for Post in Posts.Cursor do
     Break;
   try
-    for Law in Laws.Matching(Pairs(['$nothing', 1])).Cursor do
+    for Post in Posts.Matching(Pairs(['$nothing', 1])).Cursor do
       Check(False, 'a wrong filter found something');
     Check(False, 'a wrong filter was accepted');
   except
@@ -306,32 +306,32 @@ var
   I: Integer;
   Found: TData;
 begin
-  Laws.CreateIndex(Pairs(['title', 1]), Pairs(['unique', True]));
-  Laws.CreateIndex(Pairs(['title', 1]), Pairs(['unique', True]));
-  Laws.CreateIndex(Pairs(['no', 1, 'title', -1]));
-  Found := Laws.Indexes;
+  Posts.CreateIndex(Pairs(['title', 1]), Pairs(['unique', True]));
+  Posts.CreateIndex(Pairs(['title', 1]), Pairs(['unique', True]));
+  Posts.CreateIndex(Pairs(['no', 1, 'title', -1]));
+  Found := Posts.Indexes;
   CheckEquals(3, Found.Count, 'the number of indexes');
   CheckEquals('no_1_title_-1', Found.At(2)['name'].AsString, 'the name of an index');
   try
-    Laws.Insert(['title', 'A']);
+    Posts.Insert(['title', 'A']);
     Check(False, 'a second A was accepted');
   except
     on E: EMongo do Check(E.IsDuplicate and (E.Code = 11000), 'IsDuplicate');
   end;
   try
-    Laws.Where('title', 'B').UpdateOne(Pairs(['title', 'A']));
+    Posts.Where('title', 'B').UpdateOne(Pairs(['title', 'A']));
     Check(False, 'a change to a second A was accepted');
   except
     on E: EMongo do Check(E.IsDuplicate, 'IsDuplicate of a change');
   end;
   try
-    Laws.Where('title', 'B').FindAndUpdate(Pairs(['title', 'A']));
+    Posts.Where('title', 'B').FindAndUpdate(Pairs(['title', 'A']));
     Check(False, 'FindAndUpdate to a second A was accepted');
   except
     on E: EMongo do Check(E.IsDuplicate, 'IsDuplicate of FindAndUpdate');
   end;
-  Laws.DropIndex('no_1_title_-1');
-  CheckEquals(2, Laws.Indexes.Count, 'DropIndex');
+  Posts.DropIndex('no_1_title_-1');
+  CheckEquals(2, Posts.Indexes.Count, 'DropIndex');
   CheckEquals(0, Mongo.Collection('nothing').Indexes.Count, 'indexes without a collection');
   { More documents than one answer of the server has }
   for I := 1 to 3 do
@@ -381,14 +381,14 @@ begin
   CheckEquals('paravel_test', Mongo.Database, 'the name of the database');
   Mongo.Command(Pairs(['dropDatabase', 1]));
   CheckEquals(0, Mongo.Collections.Count, 'an empty database');
-  Laws.Drop;
+  Posts.Drop;
   TestWrites;
   TestReads;
   TestIndexes;
   TestThreads;
-  Check(Mongo.HasCollection('laws') and not Mongo.HasCollection('law'), 'HasCollection');
-  Laws.Drop;
-  Check(not Mongo.HasCollection('laws'), 'Drop');
+  Check(Mongo.HasCollection('posts') and not Mongo.HasCollection('post'), 'HasCollection');
+  Posts.Drop;
+  Check(not Mongo.HasCollection('posts'), 'Drop');
   Mongo.Command(Pairs(['dropDatabase', 1]));
 end;
 
