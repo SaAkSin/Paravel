@@ -33,7 +33,7 @@
 | `Paravel.Lang` | 여러 언어의 글 |
 | `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |
 | `Paravel.Mongo` | MongoDB의 접속, 쿼리, BSON |
-| `Paravel.MongoQueue` | 일을 MongoDB에 두는 큐 |
+| `Paravel.MongoQueue`, `Paravel.MongoUsers` | 일을 MongoDB에 두는 큐, MongoDB에 있는 사용자의 로그인 |
 | `Paravel.Server` | 웹서버, 스트림, 웹소켓 |
 | `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
 | `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |

@@ -12,7 +12,8 @@ procedure TestMongo;
 implementation
 
 uses
-  SysUtils, Classes, DateUtils, Testing, Paravel.Support, Paravel.Model, Paravel.Mongo;
+  SysUtils, Classes, DateUtils, Testing, Paravel.Support, Paravel.Model, Paravel.Mongo,
+  Paravel.Crypto, Paravel.Auth, Paravel.MongoUsers;
 
 type
   TClaimer = class(TThread)
@@ -341,6 +342,55 @@ begin
   CheckEquals(1, Mongo.Collection('many').DeleteOne, 'DeleteOne');
 end;
 
+type
+  TReader = class;
+
+  TReader = class(TModel<TReader>)
+  private
+    FId, FEmail, FPassword, FRememberToken: string;
+  published
+    property Id: string read FId write FId;
+    property Email: string read FEmail write FEmail;
+    property Password: string read FPassword write FPassword;
+    property RememberToken: string read FRememberToken write FRememberToken;
+  end;
+
+{ For Paravel.Auth }
+procedure TestUsers;
+var
+  Scope: TScope;
+  Old: TModelClass;
+  Id: string;
+  Found: TModel;
+begin
+  Scope := TScope.Create;
+  Old := Auth.UserClass;
+  try
+    Auth.UseModel(TReader, TMongoUsers.Create);
+    Id := Mongo.Collection('readers').Insert(['email', 'kim@example.com', 'password',
+      Hash.Make('secret'), 'plan', Pairs(['name', 'free'])]).AsString;
+    Found := Auth.FindBy('email', 'kim@example.com');
+    Check(Found is TReader, 'a user of a collection');
+    CheckEquals(Id, TReader(Found).Id, 'the key is _id');
+    CheckEquals(Id, Found.Key.AsString, 'and the key of the model');
+    Check(Found.Exists, 'the user can log in');
+    CheckEquals('free', Found['plan']['name'].AsString, 'a field without a property');
+    Check(Auth.FindBy('email', 'lee@example.com') = nil, 'nobody');
+    Check(Auth.FindBy('email', Pairs(['$ne', ''])) = nil, 'a map is not an operator');
+    Check(Auth.Validate(['email', 'kim@example.com', 'password', 'secret']) <> nil, 'the password');
+    Check(Auth.Validate(['email', 'kim@example.com', 'password', 'other']) = nil, 'another one');
+    Auth.ChangePassword(Found, 'new');
+    Found := Auth.FindBy('id', Id);
+    Check(Hash.Check('new', Found['password'].AsString), 'a new password');
+    Check(Found['remember_token'].AsString <> '', 'and a new token');
+    CheckEquals('free', Mongo.Collection('readers').Find(Id).Get('plan.name').AsString,
+      'the rest stays');
+  finally
+    Auth.UseModel(Old);
+    Scope.Free;
+  end;
+end;
+
 procedure TestThreads;
 const
   Jobs = 200;
@@ -385,6 +435,7 @@ begin
   TestWrites;
   TestReads;
   TestIndexes;
+  TestUsers;
   TestThreads;
   Check(Mongo.HasCollection('posts') and not Mongo.HasCollection('post'), 'HasCollection');
   Posts.Drop;

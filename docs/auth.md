@@ -21,6 +21,18 @@ initialization
 
 모델에 `Model.Casts(['password', 'hashed'])`를 적으면 비밀번호는 저장할 때 해시가 됩니다([모델](models.md#값의-변환)).
 
+### 사용자가 MongoDB에 있으면
+
+`Paravel.MongoUsers`를 `uses`에 더하고, 컬렉션의 이름을 함께 알립니다.
+
+```pascal
+Auth.UseModel(TUser, TMongoUsers.Create('users'));
+```
+
+`TUser`의 속성은 문서의 필드이고, 키 `Id: string`은 `_id`의 24글자입니다. 속성이 없는 필드는 `User['plan']`으로 읽습니다. `Auth`의 기능과 미들웨어는 그대로 쓸 수 있습니다. 모델의 `Save`와 쿼리는 테이블이 있어야 하므로, 사용자를 더하고 고치는 일은 [`Mongo.Collection`](mongodb.md#쓰기)으로 합니다.
+
+다른 곳에 있는 사용자는 `TUserSource`를 상속한 클래스에서 `Find`와 `Store`를 만들어 같은 자리에 적습니다.
+
 ## 로그인
 
 ```pascal

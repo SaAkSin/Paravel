@@ -52,6 +52,7 @@ type
     procedure Quiet;
     procedure Clear;
     procedure Flash;
+    function Sum(const Args: TData): TData;
     procedure Told(const Args: TData);
   protected
     procedure Define; override;
@@ -138,6 +139,7 @@ begin
   Locked(['owner']);
   Url('newTitle', 'q');
   Action('plan', Plan);
+  Action('sum', Sum);
   Rules(['newTitle', 'required|max:5']);
 end;
 
@@ -173,6 +175,14 @@ end;
 procedure TPad.Join(const Args: TData);
 begin
   FNewTitle := Args.At(0).AsString + Args.At(1).AsString;
+end;
+
+function TPad.Sum(const Args: TData): TData;
+begin
+  SkipRender;
+  if Args.Count = 0 then
+    AddError('count', 'nothing to add');
+  Result := Pairs(['sum', Args.At(0).AsInteger + Args.At(1).AsInteger, 'of', Args]);
 end;
 
 procedure TPad.Save;
@@ -475,6 +485,9 @@ begin
   CheckEquals('hi', ValueOf(Pad, 'newTitle').AsString, 'an event');
   Send(Pad, TData.Map, ['quiet', None]);
   Check(not Effects.Has('html'), 'no HTML');
+  Send(Pad, TData.Map, ['increment', None, 'sum', Args([2, 3])]);
+  CheckEquals('[null,{"sum":5,"of":[2,3]}]', ToJson(Effects['returns']), 'a value for the script');
+  Check(not Effects.Has('html'), 'and no HTML with it');
   Send(Pad, TData.Map, ['flash', None]);
   CheckHas('<u>done</u>', Effects['html'].AsString, 'a message');
   Send(Pad, TData.Map, ['$refresh', None]);

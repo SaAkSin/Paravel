@@ -152,6 +152,8 @@ type
     function AssertNotFound: ILivewireTest;
 
     function Value(const Name: string): TData;
+    { What the action of the last Call has given back to the script, or NULL }
+    function Returned: TData;
     { Without the values that the browser keeps }
     function Html: string;
   end;
@@ -353,6 +355,7 @@ type
     function AssertForbidden: ILivewireTest;
     function AssertNotFound: ILivewireTest;
     function Value(const Name: string): TData;
+    function Returned: TData;
     function Html: string;
   end;
 
@@ -888,6 +891,12 @@ begin
   if FSnapshot = '' then
     Fail('the component is not there.');
   Result := LivewireValues(FSnapshot).Get(Name);
+end;
+
+function TLivewireTest.Returned: TData;
+begin
+  NeedAnswer;
+  Result := FEffects['returns'].At(0);
 end;
 
 function TLivewireTest.Html: string;

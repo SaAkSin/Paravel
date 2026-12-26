@@ -96,6 +96,9 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 다음 버전
+    * 추가: MongoDB나 다른 곳에 있는 사용자의 로그인
+    * 추가: Livewire 액션이 브라우저의 스크립트에 값을 돌려주기
 * 0.3.0
     * 추가: MongoDB와 MongoDB에 저장하는 큐
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인

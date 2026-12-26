@@ -51,8 +51,10 @@ type
   TLivewireTextAction = procedure(const Text: string) of object;
   { Any number of values. For events with names, it is a map: Args['id'] }
   TLivewireDataAction = procedure(const Args: TData) of object;
+  { The script that calls it gets the result: const rows = await $wire.compare(5) }
+  TLivewireAnswerAction = function(const Args: TData): TData of object;
 
-  TActionKind = (akPlain, akId, akText, akData);
+  TActionKind = (akPlain, akId, akText, akData, akAnswer);
   TNamedAction = record
     Name: string;
     Kind: TActionKind;
@@ -100,8 +102,9 @@ type
     function IsProtected(const Name: string): Boolean;
     procedure Change(const Path: string; const Value: TData);
     function EventName(const Name: string): string;
-    procedure Run(const List: TNamedActions; const Name: string; const Args: TData);
-    procedure Call(const Name: string; const Args: TData);
+    function Run(const List: TNamedActions; const Name: string; const Args: TData): TData;
+    { What the action gives back, or NULL }
+    function Call(const Name: string; const Args: TData): TData;
     procedure CallUpdated(const Name: string);
     procedure LoadLazy(const Args: TData);
     procedure ReadUrl;
@@ -132,6 +135,7 @@ type
     procedure Action(const Name: string; Method: TLivewireIdAction); overload;
     procedure Action(const Name: string; Method: TLivewireTextAction); overload;
     procedure Action(const Name: string; Method: TLivewireDataAction); overload;
+    procedure Action(const Name: string; Method: TLivewireAnswerAction); overload;
     (* Runs the method when any component or script dispatches the event. One from the server
       comes with Laravel Echo, see Paravel.Broadcast. A value in braces is put in:
         Listen('echo-private:orders.{orderId},.OrderShipped', Reload) *)
@@ -713,6 +717,11 @@ begin
   AddAction(FActions, Name, akData, TMethod(Method));
 end;
 
+procedure TLivewireComponent.Action(const Name: string; Method: TLivewireAnswerAction);
+begin
+  AddAction(FActions, Name, akAnswer, TMethod(Method));
+end;
+
 procedure TLivewireComponent.Listen(const Event: string; Method: TLivewireAction);
 begin
   AddAction(FListeners, Event, akPlain, TMethod(Method));
@@ -1142,11 +1151,12 @@ begin
   until False;
 end;
 
-procedure TLivewireComponent.Run(const List: TNamedActions; const Name: string;
-  const Args: TData);
+function TLivewireComponent.Run(const List: TNamedActions; const Name: string;
+  const Args: TData): TData;
 var
   I: Integer;
 begin
+  Result := TData.Null;
   for I := 0 to High(List) do
     if EventName(List[I].Name) = Name then
     begin
@@ -1162,6 +1172,7 @@ begin
             TLivewireIdAction(List[I].Code)(Args.At(0).AsInteger);
           end;
         akText: TLivewireTextAction(List[I].Code)(Args.At(0).AsString);
+        akAnswer: Result := TLivewireAnswerAction(List[I].Code)(Args);
       else
         TLivewireDataAction(List[I].Code)(Args);
       end;
@@ -1171,8 +1182,9 @@ begin
     [ClassName, Name]));
 end;
 
-procedure TLivewireComponent.Call(const Name: string; const Args: TData);
+function TLivewireComponent.Call(const Name: string; const Args: TData): TData;
 begin
+  Result := TData.Null;
   if FWaiting and (Name <> '__lazyLoad') then
     raise EHttp.Create(419);
   { The script has done its part of these already. }
@@ -1195,7 +1207,7 @@ begin
   else if FUsesPage and (Name = 'resetPage') then
     SetPage(1)
   else
-    Run(FActions, Name, Args);
+    Result := Run(FActions, Name, Args);
 end;
 
 procedure TLivewireComponent.ReadUrl;
@@ -1659,7 +1671,7 @@ end;
 function UpdateComponent(const Saved, Payload: TData): TData;
 var
   Component: TLivewireComponent;
-  Memo, Data, Effects, Returns, Given, Item: TData;
+  Memo, Data, Effects, Returns, Answer, Given, Item: TData;
   Names: TStringArray;
   I: Integer;
   Name, Html: string;
@@ -1754,12 +1766,13 @@ begin
       raise EHttp.Create(419);
     for I := 0 to Item.Count - 1 do
     begin
+      Answer := TData.Null;
       try
-        Component.Call(Item.At(I)['method'].AsString, Item.At(I)['params']);
+        Answer := Component.Call(Item.At(I)['method'].AsString, Item.At(I)['params']);
       except
         on E: EValidation do Component.FErrors.AddAll(E.Errors);
       end;
-      Returns.Add(TData.Null);
+      Returns.Add(Answer);
     end;
     Effects := TData.Map;
     Effects['returns'] := Returns;

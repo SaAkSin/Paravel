@@ -140,6 +140,7 @@ Livewire('todo-list', ['project', Project])
 | `SetValue('title', 'a')`, `Fill(['title', 'a', 'done', True])` | `AssertValue('tags.0', 'new')`. 모델은 키로 비교합니다 |
 | `Call('remove', [5])` | `AssertSee`, `AssertDontSee`, `AssertSeeHtml`, `AssertDontSeeHtml`, `AssertSeeInOrder` |
 | `Dispatch('renamed', ['title', 'b'])` | `AssertDispatched('saved')`, `AssertNotDispatched` |
+| `Call('total', [1, 2]).Returned` | 액션이 스크립트에 돌려준 값 |
 | `Refresh` | `AssertHasErrors(['title'])`, `AssertHasNoErrors`, `AssertRedirect('/')`, `AssertNoRedirect` |
 | `Livewire('post-list?search=milk')`로 주소의 값 주기 | `AssertForbidden`, `AssertNotFound`, `AssertStatus(n)` |
 
