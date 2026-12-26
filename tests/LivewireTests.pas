@@ -98,6 +98,20 @@ type
     function Render: TResponse; override;
   end;
 
+  { Reads its rows in a later request }
+  TLatePager = class(TPager)
+  private
+    FReady: Boolean;
+    FKey: string;
+    procedure Load;
+  protected
+    procedure Define; override;
+    function Render: TResponse; override;
+  published
+    property Ready: Boolean read FReady write FReady;
+    property Key: string read FKey write FKey;
+  end;
+
   TSlow = class(TLivewireComponent)
   private
     FText: string;
@@ -257,6 +271,23 @@ begin
   Result := View('livewire.pager', ['memos', TMemo.OrderBy('id').Paginate(2)]);
 end;
 
+procedure TLatePager.Define;
+begin
+  Action('load', Load);
+end;
+
+procedure TLatePager.Load;
+begin
+  FReady := True;
+end;
+
+function TLatePager.Render: TResponse;
+begin
+  if FReady then
+    Exit(inherited Render);
+  Result := View('livewire.slow', ['text', 'no rows yet in ' + FKey]);
+end;
+
 procedure TSlow.Mount(const Params: TData);
 begin
   FText := 'loaded ' + Params['word'].AsString;
@@ -286,6 +317,7 @@ begin
   Route.Livewire('/guarded', 'pad').Middleware(['door']);
   Route.View('/outer', 'outer');
   Route.View('/pager', 'pager');
+  Route.Livewire('/late-pager/{key}', 'late-pager');
   Route.View('/slow', 'slow');
 end;
 
@@ -650,6 +682,15 @@ begin
   CheckHas('gotoPage(1)', Effects['html'].AsString, 'its links');
   Open('/pager?page=2');
   CheckHas('memo3', Page, 'a page from the address');
+  Open('/late-pager/list?page=2');
+  Pager := SnapshotIn(Page, 'late-pager');
+  CheckHas('no rows yet in list', Page, 'a parameter with the name key');
+  Send(Pager, TData.Map, ['load', None]);
+  CheckHas('memo3', Effects['html'].AsString, 'the page from the address, in a later request');
+  CheckEquals('page', Effects['url']['paginators.page']['as'].AsString, 'it follows the pages');
+  Send(Pager, TData.Map, ['previousPage', None]);
+  CheckHas('memo1', Effects['html'].AsString, 'the page before it');
+  Check(not Effects.Has('url'), 'it follows them already');
 end;
 
 procedure TestLazy;
@@ -712,6 +753,7 @@ initialization
   RegisterLivewire('outer', TOuter);
   RegisterLivewire('inner', TInner);
   RegisterLivewire('pager', TPager);
+  RegisterLivewire('late-pager', TLatePager);
   RegisterLivewire('slow', TSlow);
   RegisterLivewire('gone', TGone);
 end.
