@@ -1304,8 +1304,8 @@ begin
   if (FState = csSocket) or not FKeep then
   begin
     { What still comes is thrown away until the browser closes. Closing at once
-      could take the answer away from it. Disconnect(False) of lNet would do the
-      same, but it never closes the socket afterwards. }
+      could take the answer away from it. Disconnect(False) of lNet closes as soon as
+      anything comes, so it is no help here. }
     FState := csClosing;
     FAt := 0;
     FUsed := 0;

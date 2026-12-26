@@ -154,6 +154,7 @@ type
     procedure SetInternalData(aHandle: TLHandle; const aData: Pointer);
     procedure SetHandleEventer(aHandle: TLHandle);
     procedure InternalUnplugHandle(aHandle: TLHandle); virtual;
+    function OwnsDescriptor(aHandle: TLHandle): Boolean;
    public
     constructor Create; virtual;
     destructor Destroy; override;
@@ -415,6 +416,19 @@ begin
   end;
 end;
 
+// arti-studio: False when its socket is closed, also when a newer handle has got the number
+function TLEventer.OwnsDescriptor(aHandle: TLHandle): Boolean;
+var
+  Temp: TLHandle;
+begin
+  Result := aHandle.FHandle <> THandle(INVALID_SOCKET);
+  Temp := FRoot;
+  while Result and Assigned(Temp) do begin
+    Result := (Temp = aHandle) or (Temp.FHandle <> aHandle.FHandle);
+    Temp := Temp.FNext;
+  end;
+end;
+
 function TLEventer.AddHandle(aHandle: TLHandle): Boolean;
 begin
   Result := False;
@@ -508,14 +522,14 @@ begin
   if FTimeout.tv_sec < 0 then
     Result := -1
   else
-    Result := (FTimeout.tv_sec * 1000) + FTimeout.tv_usec;
+    Result := (FTimeout.tv_sec * 1000) + FTimeout.tv_usec div 1000; // arti-studio: was without div
 end;
 
 procedure TLSelectEventer.SetTimeout(const Value: Integer);
 begin
   if Value >= 0 then begin
     FTimeout.tv_sec := Value div 1000;
-    FTimeout.tv_usec := Value mod 1000;
+    FTimeout.tv_usec := (Value mod 1000) * 1000; // arti-studio: was without * 1000
   end else begin
     FTimeout.tv_sec := -1;
     FTimeout.tv_usec := 0;
@@ -536,6 +550,7 @@ var
   MaxHandle: THandle;
   TempTime: TTimeVal;
 begin
+  Result := False;
   if FInLoop then
     Exit;
 
