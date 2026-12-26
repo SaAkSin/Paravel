@@ -72,6 +72,7 @@ Result := View('posts.index', ['posts', Posts]);
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
 | 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md), [MongoDB](docs/mongodb.md) |
 | 다른 프로그램에 API 내주기 | [API](docs/api.md) |
+| Claude 같은 프로그램에 도구 내주기 | [MCP 서버](docs/mcp.md) |
 | 파일을 두고 S3에 올리기 | [파일 저장소](docs/storage.md) |
 | 메일, 뒤로 미루는 일, 정해진 시간의 일 | [메일](docs/mail.md), [큐, 이벤트, 스케줄](docs/queue.md) |
 | 여러 길로 알리기, 열려 있는 페이지에 바로 보내기 | [알림](docs/notifications.md), [스트리밍과 실시간 방송](docs/realtime.md) |
@@ -97,6 +98,7 @@ tests/run.sh
 * 다음 버전
     * 추가: MongoDB
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
+    * 추가: MCP 서버. 다른 프로그램의 언어 모델이 쓰는 도구
     * 추가: HTTP 요청마다 인증 기관 파일과 응답의 최대 크기를 정하기
 * 0.2.3
     * 추가: 64비트 윈도우즈

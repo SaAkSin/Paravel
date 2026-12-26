@@ -60,7 +60,7 @@ type
     { Names and expressions in turn }
     FWheres: TStringArray;
     FBindings: TModelBindings;
-    FScoped: Boolean;
+    FScoped, FRawBody: Boolean;
     FHandler: TRouteHandler;
     FViewData: TDataArray;
     procedure ReadPath;
@@ -86,6 +86,8 @@ type
     { Each model has to belong to the one before it: in /users/1/posts/5, the post is
       looked for in the relation posts of the user. }
     function ScopeBindings: TRoute;
+    { The handler reads Request.Body, and says itself what is wrong with JSON that is not valid. }
+    function RawBody: TRoute;
     function HasMiddleware(const Name: string): Boolean;
     property Methods: TStringArray read FMethods;
     property Path: string read FPath;
@@ -580,6 +582,12 @@ begin
   end;
 end;
 
+function TRoute.RawBody: TRoute;
+begin
+  FRawBody := True;
+  Result := Self;
+end;
+
 function TRoute.HasMiddleware(const Name: string): Boolean;
 var
   I: Integer;
@@ -897,6 +905,8 @@ begin
   Request.Stateless := Found.HasMiddleware('api');
   Request.Params := Params;
   Request.Route := Found;
+  if (Request.BodyError <> '') and not Found.FRawBody then
+    raise EHttp.Create(400, Request.BodyError);
   if not Request.Stateless then
     CheckToken(Request);
   Next.FRoute := Found;

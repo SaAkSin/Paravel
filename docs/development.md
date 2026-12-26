@@ -27,6 +27,7 @@
 | `Paravel.RateLimiter`, `Paravel.Maintenance` | 요청 제한, 점검 모드 |
 | `Paravel.Notifications`, `Paravel.Broadcast` | 알림, 웹소켓으로 하는 실시간 방송 |
 | `Paravel.Ai` | 언어 모델의 에이전트, 도구, 대화, 임베딩 |
+| `Paravel.Mcp` | 다른 프로그램의 언어 모델이 쓰는 도구. MCP 서버 |
 | `Paravel.Mail`, `Paravel.HttpClient`, `Paravel.Storage` | 메일, 다른 서버에 하는 요청, 파일 저장소 |
 | `Paravel.Lang` | 여러 언어의 글 |
 | `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |

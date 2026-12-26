@@ -47,6 +47,8 @@ procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 procedure RegisterRoutes(Routes: TProcedure); overload;
 { First: before those of the program, which may have one for every address }
 procedure RegisterRoutes(Routes: TProcedure; First: Boolean); overload;
+{ Registers the routes if they are not yet. For commands that need them }
+procedure PrepareRoutes;
 { The program can add commands of its own. }
 procedure RegisterCommand(const Name, Description: string; Command: TCommand);
 { The value of --name=value in the arguments of a command, or Default }

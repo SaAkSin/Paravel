@@ -146,6 +146,7 @@ initialization
 - `Route.Global`은 모든 요청에 붙입니다. `WithoutMiddleware`는 그룹이 붙인 것을 뺍니다.
 - `throttle:60,1`은 한 주소에서 1분에 60번까지만 받습니다. 요청마다 다르게 하려면 [이름 있는 제한](#요청-제한)을 씁니다.
 - `api`는 세션과 CSRF 토큰을 쓰지 않고, 오류를 JSON으로 답합니다.
+- JSON이라고 보낸 본문이 JSON이 아니면 핸들러 전에 400으로 답합니다. 라우트에 `RawBody`를 붙이면 핸들러가 `Request.Body`와 `Request.BodyError`를 보고 직접 답합니다.
 
 ### 요청 제한
 

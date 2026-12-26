@@ -148,9 +148,10 @@ function EscapeHtml(const S: string): string;
 function UrlEncode(const S: string): string;
 { A plus becomes a space when Form }
 function UrlDecode(const S: string; Form: Boolean = False): string;
-function JsonText(const S: string): string;
-{ < > & and ' become \u003c and so on, so that it is safe inside of a page. }
-function ToJson(const Value: TData; Pretty: Boolean = False): string;
+{ < > & and ' become \u003c and so on, so that it is safe inside of a page. Without ForPage they
+  stay, for a text that somebody reads as it is. }
+function JsonText(const S: string; ForPage: Boolean = True): string;
+function ToJson(const Value: TData; Pretty: Boolean = False; ForPage: Boolean = True): string;
 { Raises EParavel }
 function ParseJson(const Text: string): TData;
 
@@ -939,7 +940,7 @@ begin
   SetLength(Result, Count);
 end;
 
-function JsonText(const S: string): string;
+function JsonText(const S: string; ForPage: Boolean): string;
 var
   I, From: Integer;
   Part: string;
@@ -956,8 +957,13 @@ begin
       #10: Part := '\n';
       #12: Part := '\f';
       #13: Part := '\r';
-      #0..#7, #11, #14..#31, #127, '<', '>', '&', '''':
+      #0..#7, #11, #14..#31, #127:
         Part := '\u' + LowerCase(IntToHex(Ord(S[I]), 4));
+      '<', '>', '&', '''':
+        if not ForPage then
+          Continue
+        else
+          Part := '\u' + LowerCase(IntToHex(Ord(S[I]), 4));
     else
       Continue;
     end;
@@ -982,7 +988,7 @@ begin
     Format('%s%.2d:%.2d"', [Sign, Offset div 60, Offset mod 60]);
 end;
 
-function ToJson(const Value: TData; Pretty: Boolean): string;
+function ToJson(const Value: TData; Pretty, ForPage: Boolean): string;
 
   function Write(const Value: TData; const Indent: string; Depth: Integer): string;
   var
@@ -1042,7 +1048,7 @@ function ToJson(const Value: TData; Pretty: Boolean): string;
           begin
             if I > 0 then
               Result := Result + ',';
-            Result := Result + Break + Inner + JsonText(Value.KeyAt(I)) + ':' + Space +
+            Result := Result + Break + Inner + JsonText(Value.KeyAt(I), ForPage) + ':' + Space +
               Write(Value.At(I), Inner, Depth + 1);
           end;
           if Result <> '' then
@@ -1050,7 +1056,7 @@ function ToJson(const Value: TData; Pretty: Boolean): string;
           Result := '{' + Result + '}';
         end;
     else
-      Result := JsonText(Value.AsString);
+      Result := JsonText(Value.AsString, ForPage);
     end;
   end;
 

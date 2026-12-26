@@ -89,6 +89,7 @@
 | `schedule:run`, `schedule:work`, `schedule:list` | 정해진 시간의 일 |
 | `cache:clear`, `cache:prune` | 캐시를 모두, 또는 지난 것만 지우기 |
 | `tokens:prune --hours=24` | 지난 토큰 지우기 |
+| `mcp:start 이름` | [MCP](mcp.md#표준-입출력으로-답하기) 서버로 표준 입출력에 답하기 |
 | `broadcast:key` | `.env`에 [실시간 방송](realtime.md#실시간-방송)의 키 쓰기 |
 
 `APP_ENV`가 `production`이면 데이터베이스를 바꾸는 명령에 `--force`를 붙여야 합니다. `migrate:fresh`는 자료를 모두 지웁니다.
