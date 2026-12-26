@@ -4,7 +4,7 @@ program ParavelTests;
 uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
   ServiceTests, ModelTests, ValidationTests, ApiTests, OperationTests, MessageTests, RealtimeTests,
-  AiTests, PlatformTests,
+  AiTests, PlatformTests, MongoTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -554,6 +554,8 @@ begin
   Run('conversations', TestConversations);
   Run('agent streams', TestAgentStreams);
   Run('embeddings', TestEmbeddings);
+  Run('bson', TestBson);
+  Run('mongodb', TestMongo);
   { Last, because it needs a database of its own }
   if Driver = '' then
     Run('testing', TestTesting);

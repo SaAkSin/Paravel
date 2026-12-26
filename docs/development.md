@@ -29,13 +29,14 @@
 | `Paravel.Mail`, `Paravel.HttpClient`, `Paravel.Storage` | 메일, 다른 서버에 하는 요청, 파일 저장소 |
 | `Paravel.Lang` | 여러 언어의 글 |
 | `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |
+| `Paravel.Mongo` | MongoDB의 접속, 쿼리, BSON |
 | `Paravel.Server` | 웹서버, 스트림, 웹소켓 |
 | `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
 | `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
 | `Paravel.Platform` | 운영체제마다 다른 일. 소켓, 파일 바꾸기와 잠금, 난수, 종료 신호, 라이브러리 읽기 |
 | `Paravel.TimeZones` | 시간대의 이름. 시간대 파일이 없는 윈도우즈에서 입력 검사가 씁니다. |
-| `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.CurlLib` | MySQL, PostgreSQL, libcurl의 라이브러리. 처음 쓸 때 읽습니다. |
+| `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.MongoLib`, `Paravel.CurlLib` | MySQL, PostgreSQL, MongoDB, libcurl의 라이브러리. 처음 쓸 때 읽습니다. |
 
 `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것입니다. `lws2tcpip.pp`는 원래의 것에 틀린 선언이 있어 새로 썼고, `lcommon.pp`는 오류의 글을 UTF-8로 돌려줍니다.
 
@@ -53,6 +54,12 @@ MySQL이나 PostgreSQL에서도 시험하려면 빌드된 프로그램을 다시
 
 ```sh
 TEST_DB=pgsql DB_DATABASE=paravel_test DB_USERNAME=postgres build/tests/ParavelTests build/tests/work
+```
+
+MongoDB의 시험은 `TEST_MONGODB`가 있을 때만 하고, 그 서버의 데이터베이스 `paravel_test`를 지웁니다.
+
+```sh
+TEST_MONGODB=mongodb://127.0.0.1:27017 tests/run.sh
 ```
 
 윈도우즈용 시험 프로그램은 `TARGET=win64`로 빌드하고 윈도우즈에서 실행합니다. 컴파일러를 만드는 방법은 [윈도우즈](windows.md#컴파일)에 있습니다.

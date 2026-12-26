@@ -2,7 +2,7 @@
 
 [문서 목록](README.md)
 
-SQLite, MySQL(MariaDB), PostgreSQL을 쓸 수 있습니다. 접속할 곳은 `.env`에 적습니다.
+SQLite, MySQL(MariaDB), PostgreSQL을 쓸 수 있습니다. 접속할 곳은 `.env`에 적습니다. MongoDB는 [따로](mongodb.md) 있습니다.
 
 ```ini
 DB_CONNECTION=sqlite

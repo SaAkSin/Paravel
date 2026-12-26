@@ -29,6 +29,7 @@
 | `DB_DATABASE` | `database/database.sqlite`, 나머지는 `laravel` | 파일이나 데이터베이스 이름 |
 | `DB_HOST`, `DB_PORT`, `DB_SOCKET` | `127.0.0.1`, `3306`이나 `5432`, 없음 | 서버의 위치 |
 | `DB_USERNAME`, `DB_PASSWORD` | `root`나 `postgres`, 없음 | 서버의 사용자 |
+| `MONGODB_URI`, `MONGODB_DATABASE` | 없음, 주소에 있는 것 | [MongoDB](mongodb.md#접속) |
 | `BCRYPT_ROUNDS` | `12` | 비밀번호 해시에 들이는 시간. 하나 늘리면 두 배 |
 | `AUTH_PASSWORD_TIMEOUT` | `10800` | `password.confirm`이 다시 묻기까지의 시간(초) |
 | `AUTH_PASSWORD_RESET_EXPIRE`, `AUTH_VERIFICATION_EXPIRE` | `60`, `60` | 메일의 링크를 쓸 수 있는 시간(분) |
@@ -43,7 +44,7 @@
 
 메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에, `BROADCAST_`로 시작하는 이름은 [실시간 방송](realtime.md#설정)에, `SLACK_`은 [알림](notifications.md#길)에, `AI_`는 [AI](ai.md#설정)에 있습니다.
 
-환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, libcurl의 라이브러리 파일입니다. 윈도우즈에서는 [DLL](windows.md#dll)의 경로입니다.
+환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBMONGOC`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, MongoDB, libcurl의 라이브러리 파일입니다. 윈도우즈에서는 [DLL](windows.md#dll)의 경로입니다.
 
 ### 다른 사이트의 요청
 
