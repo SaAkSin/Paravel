@@ -132,6 +132,19 @@ type
     class function Current: TScope;
   end;
 
+{ The clock. All units of Paravel ask this one, and a unit of the program does too when
+  Paravel.Support comes after SysUtils in its uses clause. So a test can change the time. }
+function Now: TDateTime;
+function Date: TDateTime;
+function Time: TDateTime;
+{ Milliseconds, for the time between two moments. In the real clock they never go back. }
+function ClockTicks: Int64;
+{ For tests: it is this time from now on, and the clock stands still. }
+procedure StopClock(At: TDateTime);
+{ The real time again }
+procedure StartClock;
+function ClockStands: Boolean;
+
 { .env and the environment. The environment comes first. }
 procedure LoadEnv(const FileName: string);
 function Env(const Name: string; const Default: string = ''): string; overload;
@@ -224,6 +237,9 @@ threadvar
   CurrentScope: TScope;
 
 var
+  ClockStopped: Boolean = False;
+  StoppedAt: TDateTime;
+  StoppedTicks: Int64;
   EnvValues: TStringList;
   BaseDir: string;
 
@@ -831,6 +847,49 @@ begin
   finally
     Lines.Free;
   end;
+end;
+
+function Now: TDateTime;
+begin
+  if ClockStopped then
+    Result := StoppedAt
+  else
+    Result := SysUtils.Now;
+end;
+
+function Date: TDateTime;
+begin
+  Result := Int(Now);
+end;
+
+function Time: TDateTime;
+begin
+  Result := Frac(Now);
+end;
+
+function ClockTicks: Int64;
+begin
+  if ClockStopped then
+    Result := StoppedTicks
+  else
+    Result := GetTickCount64;
+end;
+
+procedure StopClock(At: TDateTime);
+begin
+  StoppedTicks := ClockTicks + Round((At - Now) * MSecsPerDay);
+  StoppedAt := At;
+  ClockStopped := True;
+end;
+
+procedure StartClock;
+begin
+  ClockStopped := False;
+end;
+
+function ClockStands: Boolean;
+begin
+  Result := ClockStopped;
 end;
 
 function Env(const Name, Default: string): string;

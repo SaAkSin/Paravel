@@ -218,6 +218,8 @@ function MountLivewire(const Name: string; const Params: array of TData): string
   Calls has the name of an action and a list with its values in turn. }
 function LivewirePayload(const Snapshot, Token: string; const Updates: TData;
   const Calls: array of TData): string;
+{ For tests: the values in a snapshot. A model is its key. }
+function LivewireValues(const Snapshot: string): TData;
 
 implementation
 
@@ -2129,6 +2131,23 @@ begin
   Body['_token'] := Token;
   Body['components'] := List;
   Result := ToJson(Body);
+end;
+
+function LivewireValues(const Snapshot: string): TData;
+var
+  Data, Item: TData;
+  I: Integer;
+begin
+  Data := ParseJson(Snapshot)['data'];
+  Result := TData.Map;
+  for I := 0 to Data.Count - 1 do
+  begin
+    Item := Data.At(I);
+    if (Item.Kind = dkList) and (Item.At(1)['s'].AsString = 'mdl') then
+      Result[Data.KeyAt(I)] := Item.At(1)['key']
+    else
+      Result[Data.KeyAt(I)] := HydrateData(Item);
+  end;
 end;
 
 initialization

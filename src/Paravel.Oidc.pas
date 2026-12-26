@@ -25,7 +25,7 @@ unit Paravel.Oidc;
 interface
 
 uses
-  Paravel.Support, Paravel.Http;
+  SysUtils, Paravel.Support, Paravel.Http;
 
 type
   TOidcReason = (
@@ -81,7 +81,7 @@ function IsLocalPath(const Path: string): Boolean;
 implementation
 
 uses
-  SysUtils, DateUtils, StrUtils, Paravel.Cache, Paravel.Crypto, Paravel.HttpClient, Paravel.Jwt;
+  DateUtils, StrUtils, Paravel.Cache, Paravel.Crypto, Paravel.HttpClient, Paravel.Jwt;
 
 const
   FlowName = '_oidc_flow';

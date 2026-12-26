@@ -2655,7 +2655,7 @@ begin
   Result := TTemplate.Create(Name, ReadFileText(Path));
   { Times have whole seconds. A file that was just written may change again within
     the same one. }
-  if (Now - Age) * SecsPerDay < 2 then
+  if (SysUtils.Now - Age) * SecsPerDay < 2 then
     Age := -1;
   EnterCriticalSection(Lock);
   try
