@@ -37,6 +37,7 @@
 | `Paravel.Server` | 웹서버, 스트림, 웹소켓 |
 | `Paravel.Testing` | 프로젝트의 테스트가 쓰는 기초 클래스와 응답 확인([테스트](testing.md)) |
 | `Paravel.TestRunner` | 테스트를 실행하고 결과를 터미널이나 IDE에 알려 줍니다. |
+| `Paravel.LoadTest` | 부하 테스트와 클라우드 비용 계산. 명령 `load:test`([부하 테스트](load-testing.md)) |
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
 | `Paravel.Platform` | 운영체제마다 다른 일. 소켓, 파일 바꾸기와 잠금, 난수, 종료 신호, 라이브러리 읽기 |
 | `Paravel.TimeZones` | 시간대의 이름. 시간대 파일이 없는 윈도우즈에서 입력 검사가 씁니다. |

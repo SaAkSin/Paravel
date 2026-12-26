@@ -74,7 +74,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Platform, Paravel.Database, Paravel.Model,
   Paravel.View, Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
-  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging, Paravel.Maintenance;
+  Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging, Paravel.Maintenance, Paravel.LoadTest;
 
 type
   TNamedCommand = record
@@ -84,7 +84,7 @@ type
 
 const
   { With the most important ones first }
-  OwnCommands: array[0..13, 0..1] of string = (
+  OwnCommands: array[0..14, 0..1] of string = (
     ('serve', 'Start the web server: --host=127.0.0.1 --port=8000'),
     ('migrate', 'Run the migrations that have not run: --seed'),
     ('migrate:rollback', 'Undo the last migrations: --step=1'),
@@ -99,6 +99,8 @@ const
     ('up', 'End the maintenance'),
     ('session:clear', 'Delete all sessions'),
     ('vite:install', 'Add the files that Vite needs for CSS and JavaScript'),
+    ('load:test', 'Show how many users the program takes and what that costs: --users=32 ' +
+      '--seconds=5 --month=1000000 --p95=500 --budget= --file=tests/load.json --url= --json'),
     ('list', 'Show the commands'));
 
 var
@@ -946,6 +948,8 @@ begin
     SessionClear
   else if Name = 'vite:install' then
     ViteInstall
+  else if Name = 'load:test' then
+    RunLoadTest(Args)
   else if (Name = 'list') or (Name = 'help') or (Name = '--help') or (Name = '-h') then
     ShowHelp
   else
