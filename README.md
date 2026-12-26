@@ -97,6 +97,11 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 0.6.0
+    * 변경: lNet을 패키지 [arti-lnet](https://github.com/SaAkSin/arti-lnet)에서 가져옴. `arti`가 함께 받아 옵니다
+    * 추가: 웹서버가 리눅스에서는 epoll, macOS에서는 kqueue, 윈도우즈에서는 AFD와 IOCP로 기다림
+    * 수정: 윈도우즈의 짧은 파일 이름으로는 파일을 열지 않음
+    * 추가: 배포판의 패키지가 없는 리눅스에서 MongoDB의 C 드라이버를 만드는 스크립트
 * 0.5.0
     * 추가: 다른 서버에 여러 요청을 한꺼번에 보내는 `Http.Pool`
     * 추가: 부하 테스트와 클라우드 비용 계산 `load:test`
