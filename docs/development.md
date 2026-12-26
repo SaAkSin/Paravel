@@ -43,7 +43,7 @@
 | `Paravel.TimeZones` | 시간대의 이름. 시간대 파일이 없는 윈도우즈에서 입력 검사가 씁니다. |
 | `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.MongoLib`, `Paravel.CurlLib`, `Paravel.SslLib` | MySQL, PostgreSQL, MongoDB, libcurl, OpenSSL의 라이브러리. 처음 쓸 때 읽습니다. |
 
-`vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것입니다. `lws2tcpip.pp`는 원래의 것에 틀린 선언이 있어 새로 썼고, `lcommon.pp`는 오류의 글을 UTF-8로 돌려줍니다.
+`vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것입니다. `lws2tcpip.pp`는 원래의 것에 틀린 선언이 있어 새로 썼고, `lcommon.pp`는 오류의 글을 UTF-8로 돌려줍니다. epoll, kqueue, select으로 기다리는 부분과 `Disconnect(False)`의 버그도 고쳤습니다. 고친 곳에는 `arti-studio:`로 시작하는 주석이 있고, 시험은 `tests/LnetTests.pas`에 있습니다.
 
 웹서버는 lNet 위에 새로 만들었고, 구조는 lNet의 `lhttp`를 따랐습니다. 이벤트 루프 하나가 모든 연결을 읽고, 작업 스레드가 답합니다. 그래서 느린 쿼리 하나가 다른 요청을 막지 않습니다.
 

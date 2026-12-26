@@ -33,7 +33,9 @@ begin
   FEpollMasterFD := epoll_create(2);
   if (FEPollFD < 0) or (FEpollReadFD < 0) or (FEpollMasterFD < 0) then
     raise Exception.Create('Unable to create epoll: ' + StrError(fpgeterrno));
-  lEvent.events := EPOLLIN or EPOLLOUT or EPOLLPRI or EPOLLERR or EPOLLHUP or EPOLLET;
+  // arti-studio: was with EPOLLET. Then what one CallAction leaves behind, like a second
+  // connection to accept, was not told again.
+  lEvent.events := EPOLLIN;
   lEvent.data.fd := FEpollFD;
   if epoll_ctl(FEpollMasterFD, EPOLL_CTL_ADD, FEpollFD, @lEvent) < 0 then
     raise Exception.Create('Unable to add FDs to master epoll FD: ' + StrError(fpGetErrno));
@@ -44,11 +46,11 @@ end;
 
 destructor TLEpollEventer.Destroy;
 begin
+  inherited Destroy; // arti-studio: first, because the handles unregister here
   fpClose(FEpollReadFD);
   FpClose(FEpollMasterFD);
   fpClose(FEpollFD);
   FFreeList.Free;
-  inherited Destroy;
 end;
 
 function TLEpollEventer.GetTimeout: Integer;
@@ -85,7 +87,7 @@ var
 begin
   OldLength := Length(FEvents);
   if OldLength > 1 then
-    SetLength(FEvents, Sqr(OldLength))
+    SetLength(FEvents, OldLength * 2) // arti-studio: was Sqr, 100 million after 10000
   else
     SetLength(FEvents, BASE_SIZE);
   SetLength(FEventsRead, Length(FEvents));
@@ -98,19 +100,36 @@ var
 begin
   Result := inherited AddHandle(aHandle);
   if Result then begin
-    Result := False;
     lEvent.events := EPOLLET or EPOLLOUT or EPOLLERR;
     lEvent.data.ptr := aHandle;
     if epoll_ctl(FEpollFD, EPOLL_CTL_ADD, aHandle.FHandle, @lEvent) < 0 then
-      Bail('Error adding handle to epoll', LSocketError);
+      Result := Bail('Error adding handle to epoll', LSocketError);
     lEvent.events := EPOLLIN or EPOLLPRI or EPOLLHUP;
     if not aHandle.IgnoreRead then begin
       if epoll_ctl(FEpollReadFD, EPOLL_CTL_ADD, aHandle.FHandle, @lEvent) < 0 then
-        Bail('Error adding handle to epoll', LSocketError);
+        Result := Bail('Error adding handle to epoll', LSocketError);
     end;
     if FCount > High(FEvents) then
       Inflate;
   end;
+end;
+
+// arti-studio: a closed socket stays in epoll while another process or descriptor has it
+procedure TLEpollEventer.UnregisterHandle(aHandle: TLHandle);
+var
+  lEvent: TEpollEvent;
+begin
+  epoll_ctl(FEpollFD, EPOLL_CTL_DEL, aHandle.FHandle, @lEvent);
+  if not aHandle.IgnoreRead then
+    epoll_ctl(FEpollReadFD, EPOLL_CTL_DEL, aHandle.FHandle, @lEvent);
+end;
+
+// arti-studio: epoll would go on to tell of a handle that is not there anymore
+procedure TLEpollEventer.InternalUnplugHandle(aHandle: TLHandle);
+begin
+  if (aHandle.FEventer = Self) and not FInLoop and OwnsDescriptor(aHandle) then
+    UnregisterHandle(aHandle);
+  inherited InternalUnplugHandle(aHandle);
 end;
 
 function Max(const a, b: Integer): Integer; inline;
@@ -139,9 +158,9 @@ begin
   if MasterChanges > 0 then begin
     for i := 0 to MasterChanges - 1 do
       if MasterEvents[i].Data.fd = FEpollFD then
-        Changes := epoll_wait(FEpollFD, @FEvents[0], FCount, 0)
+        Changes := epoll_wait(FEpollFD, @FEvents[0], Length(FEvents), 0)
       else
-        ReadChanges := epoll_wait(FEpollReadFD, @FEventsRead[0], FCount, 0);
+        ReadChanges := epoll_wait(FEpollReadFD, @FEventsRead[0], Length(FEventsRead), 0);
     if (Changes < 0) or (ReadChanges < 0) then
       Bail('Error on epoll', LSocketError)
     else
@@ -168,6 +187,7 @@ begin
 
           if  (not TempRead.FDispose)
           and ((FEventsRead[i].events and EPOLLIN = EPOLLIN)
+          or  (FEventsRead[i].events and EPOLLERR = EPOLLERR) // arti-studio: reading clears it
           or  (FEventsRead[i].events and EPOLLHUP = EPOLLHUP)
           or  (FEventsRead[i].events and EPOLLPRI = EPOLLPRI)) then
             if Assigned(TempRead.FOnRead) and not TempRead.IgnoreRead then

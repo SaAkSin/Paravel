@@ -609,7 +609,8 @@ begin
   FDispose := True;
   FSocketState := FSocketState + [ssCanSend, ssCanReceive];
   FIgnoreWrite := True;
-  if FConnectionStatus in [scConnected, scConnecting] then begin
+  // arti-studio: scDisconnecting was missing, so Disconnect(False) never closed the socket
+  if FConnectionStatus in [scConnected, scConnecting, scDisconnecting] then begin
     FConnectionStatus := scNone;
     if NeedsShutdown then
       if fpShutDown(FHandle, SHUT_RDWR) <> 0 then

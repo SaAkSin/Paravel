@@ -21,11 +21,13 @@
     function GetTimeout: Integer; override;
     procedure SetTimeout(const Value: Integer); override;
     procedure HandleIgnoreRead(aHandle: TLHandle); override;
+    procedure InternalUnplugHandle(aHandle: TLHandle); override;
     procedure Inflate;
    public
     constructor Create; override;
     destructor Destroy; override;
     function AddHandle(aHandle: TLHandle): Boolean; override;
+    procedure UnregisterHandle(aHandle: TLHandle); override;
     function CallAction: Boolean; override;
   end;
 
