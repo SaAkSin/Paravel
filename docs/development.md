@@ -11,6 +11,7 @@
 | `Paravel.Http` | 요청과 응답 |
 | `Paravel.Session` | 세션 |
 | `Paravel.Auth`, `Paravel.Accounts`, `Paravel.Tokens` | 로그인과 권한, 비밀번호 재설정과 주소 확인, API 토큰 |
+| `Paravel.Oidc`, `Paravel.Jwt` | 다른 서버의 계정으로 하는 로그인, 다른 서버가 서명한 토큰 |
 | `Paravel.Crypto` | 해시와 암호화. SHA-256, AES, bcrypt를 직접 계산합니다. |
 | `Paravel.Cors` | 다른 사이트의 요청 |
 | `Paravel.Validation` | `required\|max:255` 같은 규칙으로 하는 입력 검사 |
@@ -36,7 +37,7 @@
 | `Paravel.Support` | 다른 유닛이 함께 쓰는 값, 목록, 환경 변수 |
 | `Paravel.Platform` | 운영체제마다 다른 일. 소켓, 파일 바꾸기와 잠금, 난수, 종료 신호, 라이브러리 읽기 |
 | `Paravel.TimeZones` | 시간대의 이름. 시간대 파일이 없는 윈도우즈에서 입력 검사가 씁니다. |
-| `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.MongoLib`, `Paravel.CurlLib` | MySQL, PostgreSQL, MongoDB, libcurl의 라이브러리. 처음 쓸 때 읽습니다. |
+| `Paravel.MySqlLib`, `Paravel.PgLib`, `Paravel.MongoLib`, `Paravel.CurlLib`, `Paravel.SslLib` | MySQL, PostgreSQL, MongoDB, libcurl, OpenSSL의 라이브러리. 처음 쓸 때 읽습니다. |
 
 `vendor/lnet`은 네트워크 라이브러리 [lNet](https://github.com/almindor/lnet) 0.6.2에서 필요한 유닛만 가져온 것입니다. `lws2tcpip.pp`는 원래의 것에 틀린 선언이 있어 새로 썼고, `lcommon.pp`는 오류의 글을 UTF-8로 돌려줍니다.
 

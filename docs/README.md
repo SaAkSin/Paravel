@@ -7,6 +7,7 @@
 | [새 프로젝트 만들기](getting-started.md) | 폴더 구조, 프로그램 파일, 컴파일 |
 | [라우트와 컨트롤러](routing.md) | 라우트, 그룹, 미들웨어, 요청, 응답, 세션 |
 | [로그인과 권한](auth.md) | 로그인, 정책, 비밀번호 재설정, 해시와 암호화, CORS |
+| [다른 서버의 계정으로 로그인](oidc.md) | OpenID Connect, 로그아웃, 서명된 토큰(JWT) 확인 |
 | [입력 검사](validation.md) | 규칙 목록, 폼 요청, 오류 메시지, 직접 만드는 규칙 |
 | [뷰](views.md) | 블레이드 템플릿, 레이아웃, 컴포넌트 |
 | [Livewire](livewire.md) | JavaScript 없이 움직이는 화면 |
