@@ -81,6 +81,8 @@ type
   private
     FId, FName, FKey, FPath, FTitle, FLayout, FRedirect: string;
     FNavigate, FSkipRender, FMounting, FUsesPage: Boolean;
+    { This request is the first one with pages. }
+    FPagesAreNew: Boolean;
     { A lazy component has not been mounted until the browser asks for it. }
     FIsLazy, FWaiting: Boolean;
     FPage: Integer;
@@ -1313,8 +1315,10 @@ begin
   begin
     Memo['lazyLoaded'] := not FWaiting;
     Memo['lazyIsolated'] := True;
-    Memo['page'] := FPage;
   end;
+  { From the address, for a list that comes later }
+  if not FUsesPage and (FPage <> 1) then
+    Memo['page'] := FPage;
   if FKey <> '' then
     Memo['key'] := FKey;
   if not FParent.IsNull then
@@ -1347,15 +1351,16 @@ begin
       List.Add(EventName(FListeners[I].Name));
     if List.Count > 0 then
       Effects['listeners'] := List;
-    List := TData.Map;
+  end;
+  List := TData.Map;
+  if FMounting and not FWaiting then
     for I := 0 to High(FUrls) do
       AddUrl(FUrls[I].Name, FUrls[I].Alias, FUrls[I].History, FUrls[I].Keep,
         FUrls[I].Default);
-    if FUsesPage then
-      AddUrl('paginators.page', 'page', True, False, 1);
-    if List.Count > 0 then
-      Effects['url'] := List;
-  end;
+  if FPagesAreNew then
+    AddUrl('paginators.page', 'page', True, False, 1);
+  if List.Count > 0 then
+    Effects['url'] := List;
   if FDispatches.Count > 0 then
     Effects['dispatches'] := FDispatches;
   if FCalls.Count > 0 then
@@ -1537,7 +1542,10 @@ begin
   for I := 0 to AllParams.Count - 1 do
   begin
     Item := AllParams.KeyAt(I);
-    if (Item = 'wire:key') or (Item = 'key') then
+    { A page has the names of its path, whatever they are. }
+    if Place = '' then
+      Params[ValueName(Item)] := AllParams.At(I)
+    else if (Item = 'wire:key') or (Item = 'key') then
       Key := AllParams.At(I).AsString
     else if (Item = 'lazy') or (Item = 'defer') then
       Lazy := Lazy or AllParams.At(I).AsBoolean
@@ -1730,9 +1738,9 @@ begin
   begin
     Component.FIsLazy := True;
     Component.FWaiting := not Memo['lazyLoaded'].AsBoolean;
-    if not Component.FUsesPage then
-      Component.SetPage(Memo['page'].AsInteger);
   end;
+  if Memo.Has('page') then
+    Component.SetPage(Memo['page'].AsInteger);
   State.Push(Component);
   try
     if not Component.FWaiting then
@@ -2090,6 +2098,7 @@ begin
   Component := CurrentComponent;
   if Component <> nil then
   begin
+    Component.FPagesAreNew := Component.FPagesAreNew or not Component.FUsesPage;
     Component.FUsesPage := True;
     Result := Component.FPage;
   end

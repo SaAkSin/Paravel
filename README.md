@@ -96,12 +96,15 @@ tests/run.sh
 
 ## 릴리스 이력
 
-* 다음 버전
+* 0.4.0
     * 추가: MongoDB나 다른 곳에 있는 사용자의 로그인
     * 추가: Livewire 액션이 브라우저의 스크립트에 값을 돌려주기
+    * 바뀜: `@js`로 목록이나 맵을 HTML 속성에 넣기
     * 바뀜: 페이지는 `Cache-Control: no-cache, private`로 답하고, Livewire 컴포넌트가 있는 페이지는 브라우저에 남지 않음
     * 바뀜: CSS나 JavaScript를 새로 올리면 `wire:navigate`가 페이지 전체를 다시 읽음
     * 고침: 요청이 없어도 웹서버가 CPU 코어 하나를 거의 다 쓰던 문제
+    * 고침: 페이지를 연 뒤에 읽는 목록도 주소의 `?page=2`를 따름
+    * 고침: `Route.Livewire`의 주소에 `{key}`나 `{lazy}`라는 이름 쓰기
 * 0.3.0
     * 추가: MongoDB와 MongoDB에 저장하는 큐
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
