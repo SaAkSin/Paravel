@@ -1,6 +1,11 @@
 {
   "name": "saaksin/paravel",
   "license": "MIT",
+  "platforms": ["macos", "linux64"],
   "compiler": "3.2.4",
+  "external": [
+    "SQLite, MySQL, PostgreSQL 가운데 쓰는 것의 클라이언트 라이브러리",
+    "SMTP 메일, HTTP 요청, S3를 쓰면 libcurl"
+  ],
   "units": ["src", "vendor/lnet"]
 }
