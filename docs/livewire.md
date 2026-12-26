@@ -102,7 +102,7 @@ end;
 
 ## 액션
 
-브라우저는 `Action`으로 등록한 메서드만 부를 수 있습니다. 메서드의 모양은 네 가지이고, 다르면 컴파일되지 않습니다.
+브라우저는 `Action`으로 등록한 메서드만 부를 수 있습니다. 메서드의 모양은 다섯 가지이고, 다르면 컴파일되지 않습니다.
 
 | 메서드 | 뷰 |
 | --- | --- |
@@ -110,6 +110,7 @@ end;
 | `procedure Remove(Id: Int64);` | `wire:click="remove({{ $post->id }})"` |
 | `procedure Sort(const Column: string);` | `wire:click="sort('title')"` |
 | `procedure Move(const Args: TData);` | `wire:click="move(1, 2)"`. 값은 `Args.At(0)`, `Args.At(1)` |
+| `function Total(const Args: TData): TData;` | 스크립트가 결과를 받습니다. `const sum = await $wire.total(1, 2)` |
 
 `Remove(Id)`의 번호는 누구나 바꿔서 보낼 수 있습니다. 그 사람이 지워도 되는 글인지 메서드 안에서 확인하세요.
 
@@ -197,6 +198,8 @@ Route.Livewire('/todos', 'todo-list').Name('todos.index').Middleware(['admin']);
 
 레이아웃 `layouts.app`의 `@yield('content')`에 들어갑니다. 다른 레이아웃과 제목은 `Define`의 `Layout('layouts.admin')`, `Title('할 일')`로 정합니다. `/todos/{list}`의 값은 `list`라는 속성이나 `Params['list']`에 있습니다.
 
+컴포넌트가 있는 페이지는 브라우저에 남지 않습니다(`no-store`). 뒤로 가기를 누르면 서버에서 새로 읽습니다.
+
 그 뒤의 요청도 페이지의 미들웨어를 다시 거칩니다. 페이지를 연 뒤 권한이 없어진 사람은 버튼도 쓸 수 없습니다. 컴포넌트의 요청은 모두 `POST /livewire/update`로 오고, 페이지의 `throttle`은 이 요청을 세지 않습니다.
 
 ## JavaScript와 함께
@@ -239,7 +242,7 @@ Stream('answer', '한 부분');
 
 ## 아직 없는 것
 
-파일 올리기, 아일랜드(`@island`), 컴포넌트 태그 안의 내용(슬롯), 컴포넌트에 붙이는 `wire:model`, `@assets`, 액션이 브라우저에 돌려주는 값, 폼 객체는 아직 없습니다.
+파일 올리기, 아일랜드(`@island`), 컴포넌트 태그 안의 내용(슬롯), 컴포넌트에 붙이는 `wire:model`, `@assets`, 폼 객체는 아직 없습니다.
 
 ## 스크립트 바꾸기
 

@@ -23,6 +23,7 @@ type
     FTags: TData;
     procedure Add(const Tag: string);
     procedure Save;
+    function LengthOf(const Args: TData): TData;
     procedure Leave;
     procedure Refuse;
     procedure Break;
@@ -97,10 +98,16 @@ begin
   Url('search');
   Action('add', Add);
   Action('save', Save);
+  Action('length', LengthOf);
   Action('leave', Leave);
   Action('refuse', Refuse);
   Action('break', Break);
   Listen('renamed', Rename);
+end;
+
+function TProbeForm.LengthOf(const Args: TData): TData;
+begin
+  Result := Length(Args.At(0).AsString);
 end;
 
 procedure TProbeForm.Mount(const Params: TData);
@@ -265,6 +272,8 @@ begin
     .AssertSeeHtml('<b>x</b>').AssertDontSeeHtml('<i>').AssertSeeInOrder(['abc', 'x']);
   Form.Call('add', ['new']).AssertValue('tags.0', 'new').AssertSee('|1').AssertNotDispatched('saved');
   CheckEquals(1, Form.Value('tags').Count, 'Value');
+  CheckEquals(3, Form.Call('length', ['abc']).Returned.AsInteger, 'Returned');
+  Check(Form.Refresh.Returned.IsNull, 'nothing is returned');
   Form.Dispatch('renamed', ['title', 'other']).AssertValue('title', 'other').Refresh.AssertSee('other');
   Check(Pos('<form', Form.Html) = 1, 'Html');
   Form.Call('leave').AssertRedirect.AssertRedirect('/testing/visit?a=1');

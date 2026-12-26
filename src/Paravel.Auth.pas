@@ -29,9 +29,20 @@ uses
   SysUtils, Paravel.Support, Paravel.Model, Paravel.Http;
 
 type
+  { Where the users are. This one has them in the table of the model. A class for another place
+    overrides both methods, as Paravel.MongoUsers does. }
+  TUserSource = class
+  public
+    { The user with these values, or nil. The names in the map are those of the columns. }
+    function Find(const Values: TData): TModel; virtual;
+    { Changes one column of a user who is there, and nothing else }
+    procedure Store(User: TModel; const Column: string; const Value: TData); virtual;
+  end;
+
   Auth = class
   public
-    class procedure UseModel(ModelClass: TModelClass); static;
+    { Without Source, the users are in the table of the model. Auth frees it. }
+    class procedure UseModel(ModelClass: TModelClass; Source: TUserSource = nil); static;
     { nil without UseModel }
     class function UserClass: TModelClass; static;
     { Logs in when there is a user with these columns and this password. Names and values
@@ -166,6 +177,7 @@ type
 
 var
   UserModel: TModelClass = nil;
+  Users: TUserSource = nil;
   Gates: array of TNamedGate;
   Policies: array of TNamedPolicy;
   Befores: array of TGateBefore;
@@ -186,26 +198,39 @@ begin
     raise EParavel.Create('Somebody can only log in during a request.');
 end;
 
-function FindUserBy(const Names: array of string; const Values: array of TData): TModel;
+{ TUserSource }
+
+function TUserSource.Find(const Values: TData): TModel;
 var
   Core: TQueryCore;
   I: Integer;
 begin
-  Core := TQueryCore.Create(NeedModel.Info.TableName, NeedModel);
+  Core := TQueryCore.Create(UserModel.Info.TableName, UserModel);
   try
-    for I := 0 to High(Names) do
-      Core.AddWhere('and', Names[I], '=', Values[I]);
+    for I := 0 to Values.Count - 1 do
+      Core.AddWhere('and', Values.KeyAt(I), '=', Values.At(I));
     Result := Core.First;
   finally
     Core.Free;
   end;
 end;
 
-{ Writes one column and leaves updated_at as it is }
+{ It leaves updated_at as it is. }
+procedure TUserSource.Store(User: TModel; const Column: string; const Value: TData);
+begin
+  Table(User.Info.TableName).Where(User.Info.KeyName, User.Key).Update([Column, Value]);
+end;
+
+function ReadUser(const Values: array of TData): TModel;
+begin
+  NeedModel;
+  Result := Users.Find(Pairs(Values));
+end;
+
 procedure Store(User: TModel; const Column: string; const Value: TData);
 begin
   User[Column] := Value;
-  Table(User.Info.TableName).Where(User.Info.KeyName, User.Key).Update([Column, Value]);
+  Users.Store(User, Column, Value);
 end;
 
 { Changes with the password, and tells nothing about it }
@@ -225,7 +250,7 @@ begin
   At := Pos('|', Text);
   if At < 2 then Exit;
   Token := Copy(Text, At + 1, MaxInt);
-  Result := FindUserBy([UserModel.Info.KeyName], [Copy(Text, 1, At - 1)]);
+  Result := ReadUser([UserModel.Info.KeyName, Copy(Text, 1, At - 1)]);
   if (Result <> nil) and not SameSecret(Result['remember_token'].AsString, Token) then
     Result := nil;
   if Result = nil then Exit;
@@ -246,7 +271,7 @@ begin
   begin
     Key := Request.Session[LoginName];
     if not Key.IsNull then
-      Result := FindUserBy([UserModel.Info.KeyName], [Key]);
+      Result := ReadUser([UserModel.Info.KeyName, Key]);
   end;
   if (Result = nil) and (Request.Cookie(RememberCookie) <> '') then
     Result := RememberedUser(Request);
@@ -254,9 +279,13 @@ end;
 
 { Auth }
 
-class procedure Auth.UseModel(ModelClass: TModelClass);
+class procedure Auth.UseModel(ModelClass: TModelClass; Source: TUserSource);
 begin
   UserModel := ModelClass;
+  Users.Free;
+  Users := Source;
+  if Users = nil then
+    Users := TUserSource.Create;
 end;
 
 class function Auth.UserClass: TModelClass;
@@ -266,15 +295,13 @@ end;
 
 class function Auth.Validate(const Credentials: array of TData): TModel;
 var
-  Names: array of string;
-  Values: array of TData;
+  Values: TData;
   Password, Name: string;
   I: Integer;
 begin
   if Odd(Length(Credentials)) then
     raise EParavel.Create('The credentials are names and values in turn.');
-  Names := nil;
-  Values := nil;
+  Values := TData.Map;
   Password := '';
   for I := 0 to Length(Credentials) div 2 - 1 do
   begin
@@ -282,16 +309,12 @@ begin
     if Name = 'password' then
       Password := Credentials[I * 2 + 1].AsString
     else
-    begin
-      SetLength(Names, Length(Names) + 1);
-      SetLength(Values, Length(Values) + 1);
-      Names[High(Names)] := Name;
-      Values[High(Values)] := Credentials[I * 2 + 1];
-    end;
+      Values[Name] := Credentials[I * 2 + 1];
   end;
-  if Names = nil then
+  if Values.Count = 0 then
     raise EParavel.Create('The credentials need a column besides the password, such as email.');
-  Result := FindUserBy(Names, Values);
+  NeedModel;
+  Result := Users.Find(Values);
   { Without a user it takes as long, so that nobody can find out who has an account. }
   if Result = nil then
   begin
@@ -343,7 +366,7 @@ class function Auth.LoginById(const Id: TData; Remember: Boolean): Boolean;
 var
   Found: TModel;
 begin
-  Found := FindUserBy([NeedModel.Info.KeyName], [Id]);
+  Found := ReadUser([NeedModel.Info.KeyName, Id]);
   Result := Found <> nil;
   if Result then
     Login(Found, Remember);
@@ -426,7 +449,7 @@ end;
 
 class function Auth.FindBy(const Column: string; const Value: TData): TModel;
 begin
-  Result := FindUserBy([Column], [Value]);
+  Result := ReadUser([Column, Value]);
 end;
 
 class procedure Auth.ChangePassword(User: TModel; const Password: string);
@@ -876,4 +899,7 @@ initialization
   RegisterViewFunction('auth_check', FnAuthCheck);
   RegisterViewFunction('gate_allows', FnGateAllows);
   RegisterViewFunction('gate_any', FnGateAny);
+
+finalization
+  Users.Free;
 end.

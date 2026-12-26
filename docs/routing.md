@@ -122,6 +122,8 @@ S3 같은 곳에 두려면 [파일 저장소](storage.md)를 보세요. 올라�
 Result := RedirectRoute('home').WithFlash('status', '저장했습니다.');
 ```
 
+응답에 `Cache-Control`이 없으면 `no-cache, private`를 붙여, 브라우저가 옛 페이지를 보여 주거나 프록시가 다른 사람에게 주지 않게 합니다. 오래 두어도 되는 응답에는 `WithHeader`로 직접 적습니다.
+
 오류 페이지를 바꾸려면 `resources/views/errors/404.blade.html`처럼 상태 번호로 뷰를 만듭니다. `$status`와 `$message`를 쓸 수 있습니다.
 
 ## 미들웨어

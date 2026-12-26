@@ -711,6 +711,9 @@ type
   public
     constructor Create; override;
     class function Info: TModelInfo;
+    { A model with these values, as a query makes it from a row. For what comes from another place
+      than the database, where Save and Delete would not find it. }
+    class function FromRow(const Row: TData): TModel;
     { Inserts or updates. An update only writes the columns that have changed. }
     procedure Save;
     { Sets several columns, given as names and values in turn. Only those that
@@ -3871,6 +3874,12 @@ begin
   end
   else if Column.Cast = caEncrypted then
     Result := Crypt.Encrypt(Result.AsString);
+end;
+
+class function TModel.FromRow(const Row: TData): TModel;
+begin
+  Result := Self.Create;
+  Result.ReadRow(Row);
 end;
 
 procedure TModel.ReadRow(const Row: TData);

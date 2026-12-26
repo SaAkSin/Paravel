@@ -466,6 +466,18 @@ begin
   end;
 end;
 
+{ A page belongs to who has asked for it, and may be another one a moment later. Without a header
+  of the program, browsers have to ask again, and proxies may not keep it. }
+procedure AddCacheHeader(Request: TRequest; Response: TResponse);
+begin
+  if (Response.Headers['Cache-Control'] <> '') or (Response.FileName <> '') then Exit;
+  if Request.NeverStored then
+    Response.WithHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0, private')
+  { Some answers are meant to be kept: the other address of a page, for example. }
+  else if (Response.Status <> 101) and (Response.Status <> 301) and (Response.Status <> 308) then
+    Response.WithHeader('Cache-Control', 'no-cache, private');
+end;
+
 procedure HandleRequest(Source: TServerRequest; Reply: TServerReply);
 var
   Scope: TScope;
@@ -515,6 +527,8 @@ begin
           AddCookie(Request, Response);
         end;
         AddCorsHeaders(Request, Response);
+        if not Static then
+          AddCacheHeader(Request, Response);
       end;
       if Reply.Begun then
         { A component of Livewire has streamed something already. }

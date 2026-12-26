@@ -68,4 +68,4 @@ Tailwind는 `npm install -D tailwindcss @tailwindcss/vite`로 설치하고, `vit
 
 `.env`의 `ASSET_URL`에 CDN의 주소를 적으면 `asset`, `@vite`, `Vite::asset`의 주소가 그것으로 시작합니다. Vite도 이 값을 읽으므로 `npm run build`를 하기 전에 정합니다.
 
-이름에 해시가 있는 `public/build/assets`의 파일은 브라우저가 1년 동안 다시 묻지 않습니다. 내용이 바뀌면 이름도 바뀌기 때문입니다. `public`의 다른 파일은 쓸 때마다 바뀌었는지 묻고, 그대로면 내용을 다시 받지 않습니다.
+이름에 해시가 있는 `public/build/assets`의 파일은 브라우저가 1년 동안 다시 묻지 않습니다. 내용이 바뀌면 이름도 바뀌기 때문입니다. [Livewire](livewire.md)를 쓰면 `wire:navigate`로 다니던 사람도 다음 페이지에서 새 파일을 받습니다. `public`의 다른 파일은 쓸 때마다 바뀌었는지 묻고, 그대로면 내용을 다시 받지 않습니다.

@@ -373,6 +373,8 @@ const
     '"resources/js/app.js":{"file":"assets/app-B3cccccc.js","isEntry":true,' +
     '"imports":["_shared-B1aaaaaa.js"],"css":["assets/app-C3cccccc.css"]}}';
   Page = '@vite([''resources/css/app.css'', ''resources/js/app.js''])';
+  { From Paravel.Livewire, for wire:navigate }
+  Track = ' data-navigate-track="reload"';
 var
   Site, Text: string;
 
@@ -421,10 +423,10 @@ begin
     '<link rel="modulepreload" href="/build/assets/shared-B1aaaaaa.js">'#10 +
     '<link rel="preload" as="style" href="/build/assets/app-C3cccccc.css">'#10 +
     '<link rel="modulepreload" href="/build/assets/app-B3cccccc.js">'#10 +
-    '<link rel="stylesheet" href="/build/assets/app-C2bbbbbb.css">'#10 +
-    '<link rel="stylesheet" href="/build/assets/shared-C1aaaaaa.css">'#10 +
-    '<link rel="stylesheet" href="/build/assets/app-C3cccccc.css">'#10 +
-    '<script type="module" src="/build/assets/app-B3cccccc.js"></script>'#10,
+    '<link rel="stylesheet" href="/build/assets/app-C2bbbbbb.css"' + Track + '>'#10 +
+    '<link rel="stylesheet" href="/build/assets/shared-C1aaaaaa.css"' + Track + '>'#10 +
+    '<link rel="stylesheet" href="/build/assets/app-C3cccccc.css"' + Track + '>'#10 +
+    '<script type="module" src="/build/assets/app-B3cccccc.js"' + Track + '></script>'#10,
     Text, 'what was built');
   CheckEquals('/build/assets/logo-D1aaaaaa.svg',
     Render('{{ Vite::asset(''resources/images/logo.svg'') }}'), 'a picture');
@@ -463,6 +465,7 @@ begin
   CheckHas('immutable', HeaderOf('/build/assets/app-B3cccccc.js', 'Cache-Control'), 'one with a hash');
   CheckEquals('no-cache', HeaderOf('/build/assets/plain.js', 'Cache-Control'), 'one without');
   CheckEquals('no-cache', HeaderOf('/build/manifest.json', 'Cache-Control'), 'the manifest');
+  CheckEquals('no-cache, private', HeaderOf('/posts/1', 'Cache-Control'), 'a page');
 
   { vite:install }
   Site := WorkDir + 'vite/';
