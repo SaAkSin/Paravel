@@ -1681,6 +1681,9 @@ begin
   TClient(Socket).FSeen := GetTickCount64;
   TClient(Socket).FBegun := TClient(Socket).FSeen;
   KeepSocket(Socket.Handle);
+  { The head of a file goes out before the file. Otherwise the file would wait until the browser
+    confirms the head, which takes it 40 ms or more. }
+  SendAtOnce(Socket.Handle);
 end;
 
 procedure TWebServer.SocketReceived(Socket: TLSocket);
