@@ -96,7 +96,7 @@ tests/run.sh
 
 ## 릴리스 이력
 
-* 다음 버전
+* 0.3.0
     * 추가: MongoDB와 MongoDB에 저장하는 큐
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
     * 추가: MCP 서버. 다른 프로그램의 언어 모델이 쓰는 도구
