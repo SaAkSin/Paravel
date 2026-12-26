@@ -163,9 +163,7 @@ type
     function Filter: TData;
   end;
 
-  { The settings come from .env: MONGODB_URI and MONGODB_DATABASE. Without them, and with
-    DB_CONNECTION=mongodb, they are DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD,
-    DB_AUTHENTICATION_DATABASE, DB_TLS and DB_TLS_CA_FILE. }
+  { The settings come from .env: MONGODB_URI and MONGODB_DATABASE. }
   Mongo = class
   public
     class function Collection(const Name: string): IMongoQuery; static;
