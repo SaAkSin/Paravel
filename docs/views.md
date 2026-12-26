@@ -89,6 +89,12 @@ PHP 코드는 쓸 수 없습니다. 변수, 연산자, 아래에 있는 함수�
 | 로그인과 권한 | `@auth`, `@guest`, `@can`, `@cannot`, `@canany`([설명](auth.md)) |
 | 그 밖 | `@json`, `@choice`, `@js`, `@session`, `@lang`, `@dump`, `@verbatim` |
 
+값을 스크립트에 넘길 때 `<script>` 안에서는 `@json($items)`이나 `@js($items)`를, 속성 안에서는 `@js($items)`를 씁니다. `@js`가 쓴 글에는 큰따옴표가 없습니다.
+
+```html
+<ul x-data="list(@js($items))">...</ul>
+```
+
 ## 함수
 
 | 종류 | 함수 |
