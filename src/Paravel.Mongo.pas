@@ -1,7 +1,7 @@
 { MongoDB. A collection is a query, as Table is for the other databases:
 
-    for Law in Mongo.Collection('laws').Where('status', 'approved').OrderBy('title').Cursor do
-      WriteLn(Law['title'].AsString);
+    for Post in Mongo.Collection('posts').Where('status', 'published').OrderBy('title').Cursor do
+      WriteLn(Post['title'].AsString);
 
     Mongo.Collection('settings').Where('key', 'theme').UpdateOne(Pairs(['value', 'dark']));
 
@@ -808,29 +808,10 @@ end;
 { Connections }
 
 function SettingsUri: string;
-var
-  User, Name: string;
 begin
   Result := Env('MONGODB_URI');
-  if Result <> '' then Exit;
-  if Env('DB_CONNECTION') <> 'mongodb' then
+  if Result = '' then
     raise EMongo.Create('MONGODB_URI is not set. It can be mongodb://127.0.0.1:27017.');
-  User := Env('DB_USERNAME');
-  if User <> '' then
-    User := UrlEncode(User) + ':' + UrlEncode(Env('DB_PASSWORD')) + '@';
-  Result := 'mongodb://' + User + Env('DB_HOST', '127.0.0.1');
-  { More than one server, and names with a port, stay as they are. }
-  if (Pos(':', Env('DB_HOST')) = 0) and (Pos(',', Env('DB_HOST')) = 0) then
-    Result := Result + ':' + Env('DB_PORT', '27017');
-  Result := Result + '/?';
-  if User <> '' then
-    Result := Result + 'authSource=' + UrlEncode(Env('DB_AUTHENTICATION_DATABASE', 'admin')) + '&';
-  Name := Env('DB_TLS_CA_FILE');
-  if Env('DB_TLS', False) or (Name <> '') then
-    Result := Result + 'tls=true&';
-  if Name <> '' then
-    Result := Result + 'tlsCAFile=' + UrlEncode(Name) + '&';
-  SetLength(Result, Length(Result) - 1);
 end;
 
 { The pool for the settings, which is made the first time }
@@ -875,8 +856,6 @@ begin
   Result := Env('MONGODB_DATABASE');
   if Result = '' then
     Result := Pool.Database;
-  if (Result = '') and (Env('DB_CONNECTION') = 'mongodb') then
-    Result := Env('DB_DATABASE', 'laravel');
   if Result = '' then
     raise EMongo.Create('MONGODB_DATABASE is not set.');
 end;

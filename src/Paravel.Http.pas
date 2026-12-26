@@ -82,7 +82,7 @@ type
 
   TRequest = class(TDataObject)
   private
-    FBody, FMethod, FPath, FQueryText, FRemoteAddress, FTarget: string;
+    FBody, FBodyError, FMethod, FPath, FQueryText, FRemoteAddress, FTarget: string;
     FCookies, FForm, FParams, FQuery: TData;
     FHeaders: THeaders;
     FSession: TSession;
@@ -168,6 +168,9 @@ type
     property Query: TData read FQuery;
     { The body as it came }
     property Body: string read FBody;
+    { Why the body is not JSON although it should be, or ''. The router answers with the status 400
+      then, unless the route has RawBody. }
+    property BodyError: string read FBodyError;
     property Headers: THeaders read FHeaders;
     property Cookies: TData read FCookies;
     property Params: TData read FParams write SetParams;
@@ -824,6 +827,7 @@ var
   At: Integer;
   Data: TData;
 begin
+  Data := TData.Null;
   Kind := Header('Content-Type');
   if StartsWith('multipart/form-data', LowerCase(Kind)) then
   begin
@@ -841,9 +845,11 @@ begin
   else if IsJson then
   begin
     try
+      if not IsUtf8(FBody) then
+        raise EParavel.Create('The input is not valid UTF-8.');
       Data := ParseJson(FBody);
     except
-      on E: EParavel do raise EHttp.Create(400, E.Message);
+      on E: EParavel do FBodyError := E.Message;
     end;
     if Data.Kind = dkMap then
       FForm := Data
