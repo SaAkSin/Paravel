@@ -2,7 +2,7 @@
 
 [문서 목록](README.md)
 
-`Paravel.HttpClient`를 씁니다. libcurl이 필요합니다. macOS에는 들어 있고, Linux에서는 `apt install libcurl4`로 설치합니다.
+`Paravel.HttpClient`를 씁니다. libcurl이 필요합니다. macOS에는 들어 있고, Linux에서는 `apt install libcurl4`로 설치합니다. 윈도우즈에서는 [DLL](windows.md#dll)을 실행 파일 옆에 둡니다.
 
 ```pascal
 Response := Http.WithToken(Token).Timeout(5).Retry(3, 200)

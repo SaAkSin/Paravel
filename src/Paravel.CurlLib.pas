@@ -1,6 +1,7 @@
 { The parts of libcurl that Paravel uses, for requests to other servers and for mail. The
   library is loaded when it is first needed. macOS has it in every version. On Linux it is
-  in the package libcurl4 or libcurl, which also brings the certificates. }
+  in the package libcurl4 or libcurl, which also brings the certificates. On Windows its DLL
+  has to lie next to the program. }
 unit Paravel.CurlLib;
 
 {$mode delphi}{$H+}
@@ -39,6 +40,7 @@ const
   CURLOPT_PASSWORD = 10174;
   CURLOPT_MAIL_FROM = 10186;
   CURLOPT_MAIL_RCPT = 10187;
+  CURLOPT_SSL_OPTIONS = 216;
   CURLOPT_WRITEFUNCTION = 20011;
   CURLOPT_READFUNCTION = 20012;
   CURLOPT_HEADERFUNCTION = 20079;
@@ -47,6 +49,9 @@ const
 
   CURLPROTO_HTTP = 1;
   CURLPROTO_HTTPS = 2;
+
+  { The certificates that Windows trusts }
+  CURLSSLOPT_NATIVE_CA = 16;
 
   CURLUSESSL_TRY = 1;
   { TLS or no connection at all }
@@ -74,20 +79,25 @@ var
 
 { Loads the library the first time, from any thread. Raises EParavel without it. }
 procedure LoadCurlLibrary;
+{ Which certificates count: those of the system, or of the file in SSL_CERT_FILE }
+procedure ChooseCertificates(Handle: Pointer);
 { Adds what comes to the string at Target }
 function CurlAppend(Data: PAnsiChar; Size, Count: PtrUInt; Target: Pointer): PtrUInt; cdecl;
 
 implementation
 
 uses
-  SysUtils, DynLibs, Paravel.Support;
+  SysUtils, DynLibs, Paravel.Platform, Paravel.Support;
 
 const
   {$ifdef DARWIN}
   FileNames: array[0..0] of string = ('/usr/lib/libcurl.4.dylib');
+  {$else}{$ifdef WINDOWS}
+  { The first name is the one in the download of curl.se. }
+  FileNames: array[0..2] of string = ('libcurl-x64.dll', 'libcurl.dll', 'libcurl-4.dll');
   {$else}
   FileNames: array[0..2] of string = ('libcurl.so.4', 'libcurl-gnutls.so.4', 'libcurl.so');
-  {$endif}
+  {$endif}{$endif}
 
 var
   Lock: TRTLCriticalSection;
@@ -107,17 +117,15 @@ var
   end;
 
 begin
-  Loaded := NilHandle;
-  Name := SysUtils.GetEnvironmentVariable('PARAVEL_LIBCURL');
+  Name := EnvironmentValue('PARAVEL_LIBCURL');
   if Name <> '' then
-    Loaded := LoadLibrary(Name)
+    Loaded := LoadFirstLibrary([Name])
   else
-    for Name in FileNames do
-      if Loaded = NilHandle then
-        Loaded := LoadLibrary(Name);
+    Loaded := LoadFirstLibrary(FileNames);
   if Loaded = NilHandle then
-    raise EParavel.Create('The curl library cannot be loaded. On Debian and Ubuntu, this ' +
-      'installs it: apt install libcurl4');
+    raise EParavel.Create('The curl library cannot be loaded. ' + {$ifdef WINDOWS}
+      'Put libcurl-x64.dll from https://curl.se/windows/ next to the program.'
+      {$else}'On Debian and Ubuntu, this installs it: apt install libcurl4'{$endif});
   @curl_easy_init := Find('curl_easy_init');
   @curl_easy_setopt := Find('curl_easy_setopt');
   @curl_easy_getinfo := Find('curl_easy_getinfo');
@@ -141,6 +149,20 @@ begin
   finally
     LeaveCriticalSection(Lock);
   end;
+end;
+
+procedure ChooseCertificates(Handle: Pointer);
+var
+  FileName: string;
+begin
+  FileName := EnvironmentValue('SSL_CERT_FILE');
+  if FileName <> '' then
+    curl_easy_setopt(Handle, CURLOPT_CAINFO, PAnsiChar(FileName))
+  {$ifdef WINDOWS}
+  else
+    { Without this, a library with OpenSSL knows no certificates there. }
+    curl_easy_setopt(Handle, CURLOPT_SSL_OPTIONS, Int64(CURLSSLOPT_NATIVE_CA))
+  {$endif};
 end;
 
 function CurlAppend(Data: PAnsiChar; Size, Count: PtrUInt; Target: Pointer): PtrUInt; cdecl;

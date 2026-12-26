@@ -328,7 +328,7 @@ function AddressWith(const Name, Value: string): string;
 implementation
 
 uses
-  StrUtils, DateUtils, Math, sha1, Paravel.View, Paravel.Crypto;
+  StrUtils, DateUtils, Math, sha1, Paravel.Platform, Paravel.View, Paravel.Crypto;
 
 threadvar
   Current: TRequest;
@@ -519,7 +519,8 @@ begin
   Result := Name;
   if Dir <> '' then
     Result := ExcludeTrailingPathDelimiter(Dir) + '/' + Name;
-  if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) then
+  if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) or
+    not IsPlainPath(Result) then
     raise EParavel.CreateFmt('A file cannot be stored as "%s".', [Result]);
   if Assigned(StoreOnDisk) then
   begin

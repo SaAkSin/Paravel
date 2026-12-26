@@ -25,6 +25,7 @@
 | [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |
 | [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인, 팩토리 |
 | [설정, 명령, 배포](configuration.md) | `.env`, 명령, 서버에 올리기 |
+| [윈도우즈](windows.md) | 윈도우즈용으로 컴파일하기, 필요한 DLL, 서버로 쓰기, 다른 점 |
 | [소스 구성과 시험](development.md) | 유닛이 하는 일, 자동 시험 |
 
 아띠 스튜디오에서 마인드맵과 ERD로 만드는 방법은 아띠 스튜디오의 문서에 있습니다.

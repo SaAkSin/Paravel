@@ -145,7 +145,7 @@ begin
     Line := Line + ' ' + ToJson(Extra);
   if Assigned(OnLog) then
     OnLog(Level, Line);
-  Line := '[' + DateTimeText(Now) + '] ' + Level + ': ' + Line + LineEnding;
+  Line := '[' + DateTimeText(Now) + '] ' + Level + ': ' + Line + #10;
   EnterCriticalSection(Lock);
   try
     for Channel in SplitText(Env('LOG_CHANNEL', 'single'), ',') do

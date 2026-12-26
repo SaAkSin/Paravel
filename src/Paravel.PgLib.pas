@@ -1,6 +1,7 @@
 { The parts of the client library of PostgreSQL that Paravel.Database uses. The library is
   loaded when it is first needed, so that programs start without it. Homebrew has it:
-  brew install libpq. On Debian and Ubuntu it is libpq5. }
+  brew install libpq. On Debian and Ubuntu it is libpq5. On Windows, that of the server is
+  found, or libpq.dll next to the program. }
 unit Paravel.PgLib;
 
 {$mode delphi}{$H+}
@@ -49,7 +50,7 @@ procedure LoadPgLibrary;
 implementation
 
 uses
-  SysUtils, DynLibs;
+  SysUtils, DynLibs, Paravel.Platform;
 
 const
   {$ifdef DARWIN}
@@ -61,9 +62,11 @@ const
     '/usr/local/opt/libpq/lib/libpq.5.dylib',
     '/usr/local/opt/postgresql@17/lib/libpq.5.dylib',
     '/Applications/Postgres.app/Contents/Versions/latest/lib/libpq.5.dylib');
+  {$else}{$ifdef WINDOWS}
+  Places: array[0..0] of string = ('libpq.dll');
   {$else}
   Places: array[0..1] of string = ('libpq.so.5', 'libpq.so');
-  {$endif}
+  {$endif}{$endif}
 
 var
   Lock: TRTLCriticalSection;
@@ -73,6 +76,9 @@ procedure Load;
 var
   Loaded: TLibHandle;
   Name: string;
+  {$ifdef WINDOWS}
+  Version: Integer;
+  {$endif}
 
   function Find(const Name: string): Pointer;
   begin
@@ -84,22 +90,31 @@ var
 begin
   Loaded := NilHandle;
   { The variable PARAVEL_LIBPQ comes first, then the bundle of the program. }
-  Name := GetEnvironmentVariable('PARAVEL_LIBPQ');
+  Name := EnvironmentValue('PARAVEL_LIBPQ');
   if Name <> '' then
-    Loaded := LoadLibrary(Name)
+    Loaded := LoadFirstLibrary([Name])
   else
   begin
+    {$ifndef WINDOWS}
     Name := ExpandFileName(ExtractFilePath(ExpandFileName(ParamStr(0))) +
       '../Frameworks/libpq.5.dylib');
     if FileExists(Name) then
       Loaded := LoadLibrary(Name);
-    for Name in Places do
+    {$endif}
+    if Loaded = NilHandle then
+      Loaded := LoadFirstLibrary(Places);
+    {$ifdef WINDOWS}
+    for Version := 19 downto 13 do
       if Loaded = NilHandle then
-        Loaded := LoadLibrary(Name);
+        Loaded := LoadFirstLibrary([EnvironmentValue('ProgramFiles') + '\PostgreSQL\' +
+          IntToStr(Version) + '\bin\libpq.dll']);
+    {$endif}
   end;
   if Loaded = NilHandle then
-    raise Exception.Create('The PostgreSQL client library was not found. Install it with: ' +
-      {$ifdef DARWIN}'brew install libpq'{$else}'apt install libpq5'{$endif});
+    raise Exception.Create('The PostgreSQL client library was not found. ' + {$ifdef WINDOWS}
+      'Put libpq.dll and the libraries beside it from PostgreSQL next to the program.'
+      {$else}'Install it with: ' +
+      {$ifdef DARWIN}'brew install libpq'{$else}'apt install libpq5'{$endif}{$endif});
   @PQconnectdbParams := Find('PQconnectdbParams');
   @PQfinish := Find('PQfinish');
   @PQstatus := Find('PQstatus');

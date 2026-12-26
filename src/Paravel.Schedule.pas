@@ -101,7 +101,7 @@ type
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} Classes, DateUtils, StrUtils, Process, Paravel.Database, Paravel.Cache,
+  Classes, DateUtils, StrUtils, Process, Paravel.Platform, Paravel.Database, Paravel.Cache,
   Paravel.Lang, Paravel.Logging, Paravel.Maintenance, Paravel.Application;
 
 var
@@ -503,12 +503,10 @@ begin
     end;
 end;
 
-{$ifdef UNIX}
-procedure StopWorking(Number: cint); cdecl;
+procedure StopWorking;
 begin
   Stopping := True;
 end;
-{$endif}
 
 { A program of its own for each minute, so that a long task does not hold up the next one }
 procedure WorkAllTime(const Args: TStringArray);
@@ -518,10 +516,7 @@ var
   Last: Int64;
   I: Integer;
 begin
-  {$ifdef UNIX}
-  fpSignal(SIGTERM, StopWorking);
-  fpSignal(SIGINT, StopWorking);
-  {$endif}
+  WhenStopped(StopWorking);
   Say(Format('%d tasks are scheduled.', [Schedule.Count]));
   Children := TList.Create;
   try
@@ -541,7 +536,7 @@ begin
         if Schedule.Task(I).IsDue(Now) then
         begin
           Child := TProcess.Create(nil);
-          Child.Executable := ExpandFileName(ParamStr(0));
+          Child.Executable := ProgramFile;
           Child.Parameters.Add('schedule:run');
           Child.Execute;
           Children.Add(Child);

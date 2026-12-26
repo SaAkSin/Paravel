@@ -157,9 +157,9 @@ type
     FWork: PRTLEvent;
     { Workers write into one end, and the loop waits for the other one. }
     FBell: TLHandle;
-    FBellIn, FBellOut: Integer;
+    FBellIn, FBellOut: THandle;
     FBusy: Integer;
-    FStop: Boolean;
+    FHasBell, FStop: Boolean;
     FError: string;
     procedure SocketAccepted(Socket: TLSocket);
     procedure SocketReceived(Socket: TLSocket);
@@ -201,11 +201,10 @@ function StatusText(Status: Integer): string;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, Sockets,{$endif} lCommon, Math;
+  Sockets, Math, Paravel.Platform;
 
 const
   HeadLimit = 32 * 1024;
-  FD_CLOEXEC = 1;
   { Milliseconds until a silent connection is closed }
   IdleTime = 60 * 1000;
   { For all lines of the head. Without a limit, a few clients that send a letter
@@ -228,7 +227,7 @@ type
   TPollEventer = class(TLEventer)
   private
     FTimeout: Integer;
-    FPolls: array of TPollFd;
+    FPolls: array of TPollItem;
     FHandles: array of TLHandle;
   protected
     function GetTimeout: Integer; override;
@@ -255,7 +254,7 @@ type
     FJob: TServerJob;
     FOutput: string;
     FSent: Integer;
-    FFile: TFileStream;
+    FFile: TStream;
     FFileLeft: Int64;
     FSeen, FBegun: QWord;
     { The end of a stream whose job is over }
@@ -606,9 +605,9 @@ begin
   begin
     Wanted := 0;
     if not Handle.IgnoreRead then
-      Wanted := POLLIN;
+      Wanted := POLL_READ;
     if not Handle.IgnoreWrite then
-      Wanted := Wanted or POLLOUT;
+      Wanted := Wanted or POLL_WRITE;
     { Without anything wanted, poll would still tell again and again that the other
       end has gone. }
     if (Wanted <> 0) and not Handle.Dispose then
@@ -627,7 +626,7 @@ begin
     Handle := Handle.Next;
   end;
   if Count = 0 then Exit;
-  Result := fpPoll(@FPolls[0], Count, FTimeout) > 0;
+  Result := PollSockets(@FPolls[0], Count, FTimeout) > 0;
   if not Result then Exit;
   { Handles that go away in here are freed at the end. }
   FInLoop := True;
@@ -637,11 +636,11 @@ begin
       Got := FPolls[I].revents;
       if Got = 0 then Continue;
       Handle := FHandles[I];
-      if (Got and POLLOUT <> 0) and not Handle.Dispose and not Handle.IgnoreWrite and
+      if (Got and POLL_WRITE <> 0) and not Handle.Dispose and not Handle.IgnoreWrite and
         Assigned(Handle.OnWrite) then
         Handle.OnWrite(Handle);
       { Reading finds out what is wrong as well. }
-      if (Got and (POLLIN or POLLHUP or POLLERR) <> 0) and not Handle.Dispose and
+      if (Got and (POLL_READ or POLL_BROKEN) <> 0) and not Handle.Dispose and
         not Handle.IgnoreRead and Assigned(Handle.OnRead) then
         Handle.OnRead(Handle);
       if Handle.Dispose then
@@ -1016,7 +1015,7 @@ begin
   Size := Length(Reply.Body);
   if Reply.FileName <> '' then
     try
-      FFile := TFileStream.Create(Reply.FileName, fmOpenRead or fmShareDenyNone);
+      FFile := OpenToRead(Reply.FileName);
       FFile.Position := Reply.FileStart;
       Size := Reply.FileSize;
     except
@@ -1311,7 +1310,7 @@ begin
     FAt := 0;
     FUsed := 0;
     SetPaused(False);
-    fpShutdown(Handle, 1);
+    EndSending(Handle);
     Exit;
   end;
   FState := csHead;
@@ -1365,8 +1364,6 @@ end;
 { TWebServer }
 
 constructor TWebServer.Create(AHandler: TServerHandler);
-var
-  Pair: array[0..1] of LongInt;
 begin
   inherited Create;
   FHandler := AHandler;
@@ -1380,19 +1377,17 @@ begin
   FWorkers := TList.Create;
   FRetired := TList.Create;
   FStreamLimit := 200;
-  if fpSocketPair(AF_UNIX, SOCK_STREAM, 0, @Pair[0]) <> 0 then
+  FHasBell := MakeSocketPair(FBellIn, FBellOut);
+  if not FHasBell then
     raise EServer.Create('The server could not make a pair of sockets.');
-  FBellIn := Pair[0];
-  FBellOut := Pair[1];
-  fpFcntl(FBellIn, F_SETFL, fpFcntl(FBellIn, F_GETFL) or O_NONBLOCK);
-  fpFcntl(FBellOut, F_SETFL, fpFcntl(FBellOut, F_GETFL) or O_NONBLOCK);
-  { Programs that this one starts should not get them. }
-  fpFcntl(FBellIn, F_SETFD, FD_CLOEXEC);
-  fpFcntl(FBellOut, F_SETFD, FD_CLOEXEC);
   FTcp := TLTcp.Create(nil);
   FTcp.SocketClass := TClient;
   FTcp.EventerClass := TPollEventer;
+  { On Windows, this would let two programs use the same port at the same time. A port that was
+    just in use is free there without it. }
+  {$ifndef WINDOWS}
   FTcp.ReuseAddress := True;
+  {$endif}
   FTcp.OnAccept := SocketAccepted;
   FTcp.OnReceive := SocketReceived;
   FTcp.OnCanSend := SocketCanSend;
@@ -1419,10 +1414,11 @@ begin
   FStreamed.Free;
   FWorkers.Free;
   FRetired.Free;
-  if FBellIn > 0 then
-    fpClose(FBellIn);
-  if FBellOut > 0 then
-    fpClose(FBellOut);
+  if FHasBell then
+  begin
+    FreeSocket(FBellIn);
+    FreeSocket(FBellOut);
+  end;
   RTLEventDestroy(FWork);
   DoneCriticalSection(FLock);
   inherited Destroy;
@@ -1652,7 +1648,7 @@ begin
   TClient(Socket).FServer := Self;
   TClient(Socket).FSeen := GetTickCount64;
   TClient(Socket).FBegun := TClient(Socket).FSeen;
-  fpFcntl(Socket.Handle, F_SETFD, FD_CLOEXEC);
+  KeepSocket(Socket.Handle);
 end;
 
 procedure TWebServer.SocketReceived(Socket: TLSocket);

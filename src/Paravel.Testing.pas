@@ -197,8 +197,8 @@ procedure RunTests;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Database,
-  Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient, Paravel.Mail,
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Platform,
+  Paravel.Database, Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient, Paravel.Mail,
   Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
@@ -863,7 +863,7 @@ begin
   begin
     Result := Env('DB_DATABASE', 'database/database.sqlite');
     if Result <> ':memory:' then
-      Result := ExpandFileName(IfThen(Result[1] = '/', Result, BasePath(Result)));
+      Result := ExpandFileName(IfThen(IsFullPath(Result), Result, BasePath(Result)));
   end
   else
     Result := LowerCase(Env('DB_HOST', '127.0.0.1') + ':' + Env('DB_PORT', '3306') + Env('DB_SOCKET') +

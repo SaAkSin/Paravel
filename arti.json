@@ -1,11 +1,12 @@
 {
   "name": "saaksin/paravel",
   "license": "MIT",
-  "platforms": ["macos", "linux64"],
+  "platforms": ["macos", "linux64", "win64"],
   "compiler": "3.2.4",
   "external": [
     "SQLite, MySQL, PostgreSQL 가운데 쓰는 것의 클라이언트 라이브러리",
-    "SMTP 메일, HTTP 요청, S3를 쓰면 libcurl"
+    "SMTP 메일, HTTP 요청, S3를 쓰면 libcurl",
+    "윈도우즈에서는 이 DLL들을 실행 파일 옆에 두기. SQLite는 윈도우즈에 있는 것을 씀"
   ],
   "units": ["src", "vendor/lnet"]
 }

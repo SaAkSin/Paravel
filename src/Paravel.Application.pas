@@ -70,8 +70,8 @@ var
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Database, Paravel.Model, Paravel.View,
-  Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Math, Paravel.Platform, Paravel.Database, Paravel.Model,
+  Paravel.View, Paravel.Session, Paravel.Validation, Paravel.Routing, Paravel.Vite, Paravel.ViteSetup,
   Paravel.Crypto, Paravel.Cors, Paravel.Lang, Paravel.Logging, Paravel.Maintenance;
 
 type
@@ -182,7 +182,7 @@ begin
   Dir := GetCurrentDir;
   if not IsBase(Dir) then
   begin
-    Dir := ExtractFileDir(ExpandFileName(ParamStr(0)));
+    Dir := ExtractFileDir(ProgramFile);
     for I := 1 to 3 do
       if not IsBase(Dir) then
         Dir := ExtractFileDir(Dir);
@@ -383,6 +383,7 @@ begin
       (Pos('\', Parts[I]) > 0) then Exit;
     Name := Name + '/' + Parts[I];
   end;
+  if (Name = '') or not IsPlainPath(Copy(Name, 2, MaxInt)) then Exit;
   Name := BasePath('public') + Name;
   if not FileExists(Name) or DirectoryExists(Name) then Exit;
   Result := SendFile(Name);
@@ -684,10 +685,7 @@ begin
   ForceDirectories(BasePath('storage/app/public'));
   if DirectoryExists(Link) or FileExists(Link) then
     raise EParavel.Create('public/storage exists already.');
-  {$ifdef UNIX}
-  if fpSymlink('../storage/app/public', PChar(Link)) <> 0 then
-    raise EParavel.Create('The link could not be made: ' + SysErrorMessage(fpGetErrno));
-  {$endif}
+  LinkDirectory(BasePath('storage/app/public'), Link);
   Say('public/storage leads to storage/app/public now.');
 end;
 
@@ -809,13 +807,11 @@ begin
   DB.Disconnect;
 end;
 
-{$ifdef UNIX}
-procedure StopSignal(Number: cint); cdecl;
+procedure StopServer;
 begin
   if (Application <> nil) and (Application.FServer <> nil) then
     Application.FServer.Stop;
 end;
-{$endif}
 
 procedure TWebApplication.Serve(const Args: TStringArray);
 var
@@ -856,9 +852,8 @@ begin
     {$ifdef UNIX}
     { A browser that closes a connection must not end the program. }
     fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
-    fpSignal(SIGTERM, StopSignal);
-    fpSignal(SIGINT, StopSignal);
     {$endif}
+    WhenStopped(StopServer);
     { A table that is missing is the first error of nearly everybody. }
     Pending := 0;
     try

@@ -171,7 +171,7 @@ type
   function GetHostName6(const Address: string): string;
   function GetHostIP6(const Name: string): string;
 
-  function LStrError(const Ernum: Longint; const UseUTF8: Boolean = False): string;
+  function LStrError(const Ernum: Longint; const UseUTF8: Boolean = True): string;
   function LSocketError: Longint;
 
   function SetBlocking(const aHandle: Integer; const aValue: Boolean): Boolean;
@@ -205,7 +205,7 @@ uses
 
 {$IFDEF WINCE}
 
-function LStrError(const Ernum: Longint; const UseUTF8: Boolean = False): string;
+function LStrError(const Ernum: Longint; const UseUTF8: Boolean = True): string;
 const
   MAX_ERROR = 1024;
 var
@@ -226,7 +226,7 @@ end;
 
 {$ELSE} // any other windows
 
-function LStrError(const Ernum: Longint; const UseUTF8: Boolean = False): string;
+function LStrError(const Ernum: Longint; const UseUTF8: Boolean = True): string;
 const
   MAX_ERROR = 1024;
 var
@@ -269,7 +269,7 @@ end;
 {$ELSE}
   ; // uses
 
-function LStrError(const Ernum: Longint; const UseUTF8: Boolean = False): string;
+function LStrError(const Ernum: Longint; const UseUTF8: Boolean = True): string;
 begin
   Result := IntToStr(Ernum); // TODO: fix for non-windows winsock users
 end;
@@ -417,7 +417,7 @@ end;
 
   ,Errors, Unix, UnixUtil;
 
-function LStrError(const Ernum: Longint; const UseUTF8: Boolean = False): string;
+function LStrError(const Ernum: Longint; const UseUTF8: Boolean = True): string;
 begin
   Result := ' [' + IntToStr(Ernum) + ']: ' + Errors.StrError(Ernum);
 end;
