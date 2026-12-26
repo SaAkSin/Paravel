@@ -80,6 +80,7 @@ Result := View('posts.index', ['posts', Posts]);
 | 다른 서버의 API 쓰기, 값을 얼마 동안 두기 | [다른 서버에 요청하기](docs/http-client.md), [캐시와 잠금](docs/cache.md) |
 | 다른 프로그램 실행하기 | [다른 프로그램 실행하기](docs/process.md) |
 | 프로젝트의 테스트를 쓰고 실행하기 | [테스트](docs/testing.md) |
+| 몇 명이 쓸 수 있고 클라우드에서 얼마가 드는지 알아보기 | [부하 테스트](docs/load-testing.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
 _모든 문서는 [문서 목록](docs/README.md)에 있습니다._
@@ -98,6 +99,7 @@ tests/run.sh
 
 * 0.5.0
     * 추가: 다른 서버에 여러 요청을 한꺼번에 보내는 `Http.Pool`
+    * 추가: 부하 테스트와 클라우드 비용 계산 `load:test`
 * 0.4.1
     * 고침: 요청이 없어도 웹서버가 CPU 코어 하나를 거의 다 쓰던 문제
 * 0.4.0
