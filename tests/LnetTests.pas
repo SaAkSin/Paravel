@@ -453,6 +453,7 @@ var
   Server, Client: TLTcp;
   Listener: TListener;
   Port: Word;
+  Start: QWord;
 begin
   Listener := TListener.Create(0);
   Server := NewServer(Listener, Port);
@@ -461,8 +462,12 @@ begin
   try
     Client.OnError := Listener.Error;
     Client.Connect('127.0.0.1', Port);
-    Turn(Client.Eventer, 20);
-    Check(Listener.Errors > 0, 'nobody listens there');
+    { Windows tries again for about two seconds before it gives up. }
+    Client.Timeout := 50;
+    Start := GetTickCount64;
+    while (Listener.Errors = 0) and (GetTickCount64 - Start < 10000) do
+      Client.CallAction;
+    CheckEquals(1, Listener.Errors, 'nobody listens there');
   finally
     Client.Free;
     Listener.Free;
