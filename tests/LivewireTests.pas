@@ -317,7 +317,7 @@ end;
 { Requests }
 
 var
-  Cookie, Token, Page: string;
+  Cookie, Token, Page, CacheHeader: string;
   Status: Integer;
   Answer, Effects: TData;
 
@@ -362,6 +362,7 @@ begin
     if Reply.Headers['Set-Cookie'] <> '' then
       Cookie := Copy(Reply.Headers['Set-Cookie'], 1, Pos(';', Reply.Headers['Set-Cookie']) - 1);
     Token := Between(Page, 'data-csrf="', '"');
+    CacheHeader := Reply.Headers['Cache-Control'];
   finally
     Reply.Free;
   end;
@@ -376,6 +377,7 @@ begin
   try
     Status := Reply.Status;
     Page := Reply.Body;
+    CacheHeader := Reply.Headers['Cache-Control'];
     Answer := TData.Null;
     Effects := TData.Null;
     if Status <> 200 then Exit;
@@ -449,6 +451,7 @@ var
   First: TData;
 begin
   Open('/pad/lee?q=hey');
+  Check(Pos('no-store', CacheHeader) > 0, 'the button to go back asks for the page again');
   CheckEquals(200, Status, 'a page');
   CheckHas('<title>Paravel</title>', Page, 'the layout');
   CheckHas('<b>0</b><i>hey</i>', Page, 'a value from the address');
@@ -567,12 +570,14 @@ begin
   Check(Changed <> Pad, 'the count is there');
   Send(Changed, TData.Map, []);
   CheckEquals(419, Status, 'a changed snapshot');
+  Check(Pos('no-store', CacheHeader) > 0, 'an error is not kept');
   SendBody(LivewirePayload(Pad, 'wrong', TData.Map, []));
   CheckEquals(419, Status, 'a wrong token');
   Reply := Application.Handle('POST', '/livewire/update',
     LivewirePayload(Pad, Token, TData.Map, []), 'application/json', Cookie);
   try
     CheckEquals(404, Reply.Status, 'not from the script');
+    CheckEquals('no-cache, private', Reply.Headers['Cache-Control'], 'a missing page');
   finally
     Reply.Free;
   end;

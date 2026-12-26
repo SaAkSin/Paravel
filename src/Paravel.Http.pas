@@ -86,7 +86,7 @@ type
     FCookies, FForm, FParams, FQuery: TData;
     FHeaders: THeaders;
     FSession: TSession;
-    FStateless: Boolean;
+    FStateless, FNeverStored: Boolean;
     FRoute: TObject;
     FModels: TData;
     FUser: TModel;
@@ -177,6 +177,9 @@ type
     property Session: TSession read GetSession;
     { Set for routes with the middleware api }
     property Stateless: Boolean read FStateless write FStateless;
+    { For Paravel.Livewire: the browser may not even show the page again with its button to go back,
+      because the values in it would be old. }
+    property NeverStored: Boolean read FNeverStored write FNeverStored;
     { The TRoute, or nil }
     property Route: TObject read FRoute write FRoute;
     { For Paravel.Auth, which finds the user once in a request }

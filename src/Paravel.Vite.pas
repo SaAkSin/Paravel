@@ -24,6 +24,11 @@ function ViteServer: string;
   changes, so browsers can keep it. }
 function IsHashedAsset(const Path: string): Boolean;
 
+var
+  { More for each tag of a built file. Paravel.Livewire marks them, so that wire:navigate loads
+    the whole page again when the files have changed. }
+  BuiltTagAttributes: string = '';
+
 implementation
 
 uses
@@ -121,12 +126,13 @@ begin
     (Kind = '.styl') or (Kind = '.stylus') or (Kind = '.pcss') or (Kind = '.postcss');
 end;
 
-function TagFor(const Name, Address: string): string;
+function TagFor(const Name, Address: string; const Attributes: string = ''): string;
 begin
   if IsStyle(Name) then
-    Result := '<link rel="stylesheet" href="' + EscapeHtml(Address) + '">'#10
+    Result := '<link rel="stylesheet" href="' + EscapeHtml(Address) + '"' + Attributes + '>'#10
   else
-    Result := '<script type="module" src="' + EscapeHtml(Address) + '"></script>'#10;
+    Result := '<script type="module" src="' + EscapeHtml(Address) + '"' + Attributes +
+      '></script>'#10;
 end;
 
 function ViteTags(const Entries: TData; const BuildDir: string): string;
@@ -144,7 +150,7 @@ var
     Seen.Add(FileName);
     Address := BuiltAddress(BuildDir, FileName);
     Preloads := Preloads + '<link rel="preload" as="style" href="' + EscapeHtml(Address) + '">'#10;
-    Styles := Styles + TagFor(FileName, Address);
+    Styles := Styles + TagFor(FileName, Address, BuiltTagAttributes);
   end;
 
   { What a script imports comes first, so that its own styles win. Scripts can import
@@ -177,7 +183,7 @@ var
     if IsEntry and (Seen.IndexOf('entry:' + FileName) < 0) then
     begin
       Seen.Add('entry:' + FileName);
-      Scripts := Scripts + TagFor(FileName, BuiltAddress(BuildDir, FileName));
+      Scripts := Scripts + TagFor(FileName, BuiltAddress(BuildDir, FileName), BuiltTagAttributes);
     end;
   end;
 

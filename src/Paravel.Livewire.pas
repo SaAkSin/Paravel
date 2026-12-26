@@ -230,7 +230,7 @@ implementation
 uses
   {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.Platform, Paravel.Server,
   Paravel.View,
-  Paravel.Model, Paravel.Application, Paravel.LivewireScript;
+  Paravel.Model, Paravel.Application, Paravel.LivewireScript, Paravel.Vite;
 
 const
   { More than this is an attack. }
@@ -1573,7 +1573,10 @@ begin
     Component.FParent.Add(Key);
   end
   else if CurrentRequest <> nil then
+  begin
     Component.FPath := CurrentRequest.Path;
+    CurrentRequest.NeverStored := True;
+  end;
   if Assigned(OldPage) and (CurrentRequest <> nil) and not CurrentRequest.IsMethod('POST') then
     Component.FPage := OldPage;
   Rest := TData.Map;
@@ -1809,6 +1812,7 @@ var
 begin
   if Request.Header('X-Livewire') = '' then
     raise EHttp.Create(404);
+  Request.NeverStored := True;
   if Length(Request.Body) > MaxBody then
     raise EHttp.Create(413);
   Payloads := Request.Input('components');
@@ -1847,7 +1851,6 @@ begin
   Answer['components'] := Answers;
   Answer['assets'] := TData.Map;
   Result := Json(Answer);
-  Result.WithHeader('Cache-Control', 'no-store');
 end;
 
 { Pages }
@@ -2171,6 +2174,7 @@ initialization
   PageUrl := PageUrlOfComponent;
   PageAttributes := PageAttributesOfComponent;
   PageFilter := AddScripts;
+  BuiltTagAttributes := ' data-navigate-track="reload"';
   MountComponent := MountTag;
   KeepScript := KeepComponentScript;
   KeepError := IsAnswer;

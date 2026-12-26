@@ -198,6 +198,8 @@ Route.Livewire('/todos', 'todo-list').Name('todos.index').Middleware(['admin']);
 
 레이아웃 `layouts.app`의 `@yield('content')`에 들어갑니다. 다른 레이아웃과 제목은 `Define`의 `Layout('layouts.admin')`, `Title('할 일')`로 정합니다. `/todos/{list}`의 값은 `list`라는 속성이나 `Params['list']`에 있습니다.
 
+컴포넌트가 있는 페이지는 브라우저에 남지 않습니다(`no-store`). 뒤로 가기를 누르면 서버에서 새로 읽습니다.
+
 그 뒤의 요청도 페이지의 미들웨어를 다시 거칩니다. 페이지를 연 뒤 권한이 없어진 사람은 버튼도 쓸 수 없습니다. 컴포넌트의 요청은 모두 `POST /livewire/update`로 오고, 페이지의 `throttle`은 이 요청을 세지 않습니다.
 
 ## JavaScript와 함께
