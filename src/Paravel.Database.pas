@@ -1369,6 +1369,9 @@ begin
     Result := TMySqlLink.Create(Prefix)
   else if (Name = 'pgsql') or (Name = 'postgres') or (Name = 'postgresql') then
     Result := TPgConnection.Create(Prefix)
+  else if Name = 'mongodb' then
+    raise EDatabase.CreateFmt('%sCONNECTION is mongodb, which has no tables and no SQL. ' +
+      'Mongo.Collection of Paravel.Mongo is for it.', [Prefix])
   else
     raise EDatabase.CreateFmt('%sCONNECTION is "%s". It can be sqlite, mysql or pgsql.',
       [Prefix, Name]);

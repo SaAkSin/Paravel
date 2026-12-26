@@ -12,6 +12,7 @@
 | [Livewire](livewire.md) | JavaScript 없이 움직이는 화면 |
 | [CSS와 JavaScript](assets.md) | `public`의 파일, Vite, 캐시 |
 | [데이터베이스](database.md) | 접속, 마이그레이션, 시더, SQL, 트랜잭션 |
+| [MongoDB](mongodb.md) | 접속, 문서 찾기와 쓰기, 색인, 값의 형식 |
 | [모델](models.md) | 열, 쿼리, 관계, 값의 변환, 관찰자, 페이지 나누기 |
 | [API](api.md) | 토큰, 리소스, JSON:API |
 | [캐시와 잠금](cache.md) | 값을 얼마 동안 두기, 한 번에 하나만 하기 |

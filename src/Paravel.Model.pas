@@ -375,9 +375,13 @@ type
   TPaginator = class(TDataObject)
   private
     FItems: TModelList;
+    { What a page has that is not made of models }
+    FRows: TData;
     FPage, FPerPage: Integer;
     FTotal: Int64;
   public
+    { For a list from somewhere else. Rows are only those of this page. }
+    constructor CreateFor(const Rows: TData; Total: Int64; PerPage, Page: Integer);
     function LastPage: Integer;
     function HasPages: Boolean;
     { HTML with links to the pages near this one }
@@ -388,6 +392,7 @@ type
     function DataCount: Integer; override;
     function DataAt(Index: Integer): TData; override;
     function GetMember(const Name: string; out Value: TData): Boolean; override;
+    { nil after CreateFor }
     property Items: TModelList read FItems;
     { From 1 }
     property Page: Integer read FPage;
@@ -3015,6 +3020,15 @@ end;
 
 { TPaginator }
 
+constructor TPaginator.CreateFor(const Rows: TData; Total: Int64; PerPage, Page: Integer);
+begin
+  inherited Create;
+  FRows := Rows;
+  FTotal := Total;
+  FPerPage := Max(1, PerPage);
+  FPage := Max(1, Page);
+end;
+
 function TPaginator.LastPage: Integer;
 begin
   Result := Max(1, (FTotal + FPerPage - 1) div FPerPage);
@@ -3075,8 +3089,13 @@ begin
 end;
 
 function TPaginator.ToData: TData;
+var
+  Rows: TData;
 begin
-  Result := Pairs(['data', FItems, 'current_page', FPage, 'last_page', LastPage,
+  Rows := FRows;
+  if FItems <> nil then
+    Rows := FItems;
+  Result := Pairs(['data', Rows, 'current_page', FPage, 'last_page', LastPage,
     'per_page', FPerPage, 'total', FTotal]);
 end;
 
@@ -3087,12 +3106,18 @@ end;
 
 function TPaginator.DataCount: Integer;
 begin
-  Result := FItems.Count;
+  if FItems = nil then
+    Result := FRows.Count
+  else
+    Result := FItems.Count;
 end;
 
 function TPaginator.DataAt(Index: Integer): TData;
 begin
-  Result := FItems.DataAt(Index);
+  if FItems = nil then
+    Result := FRows.At(Index)
+  else
+    Result := FItems.DataAt(Index);
 end;
 
 function TPaginator.GetMember(const Name: string; out Value: TData): Boolean;
@@ -3126,8 +3151,16 @@ begin
     else
       Value := TData.Null;
   end
+  else if FItems <> nil then
+    Result := FItems.GetMember(Name, Value)
+  else if Name = 'count' then
+    Value := FRows.Count
+  else if Name = 'isEmpty' then
+    Value := FRows.Count = 0
+  else if Name = 'isNotEmpty' then
+    Value := FRows.Count > 0
   else
-    Result := FItems.GetMember(Name, Value);
+    Result := inherited GetMember(Name, Value);
 end;
 
 { TQuery<T> }

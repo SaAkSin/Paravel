@@ -12,7 +12,7 @@ Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레�
 
 ## 설치
 
-Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다. 64비트 윈도우즈용 실행 파일은 macOS나 Linux에서 컴파일합니다([윈도우즈](docs/windows.md)).
+Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL, MongoDB 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다. 64비트 윈도우즈용 실행 파일은 macOS나 Linux에서 컴파일합니다([윈도우즈](docs/windows.md)).
 
 저장소를 받아 예제 `Notes`를 빌드합니다.
 
@@ -70,7 +70,7 @@ Result := View('posts.index', ['posts', Posts]);
 | 화면 만들기 | [뷰](docs/views.md), [여러 언어](docs/localization.md) |
 | JavaScript 없이 움직이는 화면 만들기 | [Livewire](docs/livewire.md) |
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
-| 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md) |
+| 자료를 저장하고 찾기 | [데이터베이스](docs/database.md), [모델](docs/models.md), [MongoDB](docs/mongodb.md) |
 | 다른 프로그램에 API 내주기 | [API](docs/api.md) |
 | 파일을 두고 S3에 올리기 | [파일 저장소](docs/storage.md) |
 | 메일, 뒤로 미루는 일, 정해진 시간의 일 | [메일](docs/mail.md), [큐, 이벤트, 스케줄](docs/queue.md) |
@@ -94,6 +94,8 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 다음 버전
+    * 추가: MongoDB
 * 0.2.3
     * 추가: 64비트 윈도우즈
 * 0.2.1

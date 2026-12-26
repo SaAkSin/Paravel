@@ -1176,6 +1176,8 @@ begin
   end;
   SetEnv('DB_CONNECTION', 'sqlite');
   SetEnv('DB_DATABASE', ':memory:');
+  SetEnv('MONGODB_URI', '');
+  SetEnv('MONGODB_DATABASE', '');
   SetEnv('APP_ENV', 'testing');
   SetEnv('APP_DEBUG', 'false');
   SetEnv('APP_KEY', 'a key that only the tests of Paravel use');

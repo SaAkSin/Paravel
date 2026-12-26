@@ -40,6 +40,7 @@ SQLite만 쓰면 따로 둘 것이 없습니다. 나머지는 쓸 때만 필요�
 | SQLite | `sqlite3.dll`. 없으면 윈도우즈에 들어 있는 `winsqlite3.dll`을 씁니다 | |
 | MySQL | `libmysql.dll` | `PARAVEL_LIBMYSQL` |
 | PostgreSQL | `libpq.dll` | `PARAVEL_LIBPQ` |
+| MongoDB | C 드라이버의 `mongoc2.dll`과 `bson2.dll` | `PARAVEL_LIBMONGOC` |
 | SMTP 메일, HTTP 요청, S3, AI | [curl](https://curl.se/windows/)의 `libcurl-x64.dll` | `PARAVEL_LIBCURL` |
 
 - MySQL 서버 8.0과 8.4, PostgreSQL 13부터 19까지를 `Program Files`의 기본 위치에 설치했으면 그 안의 DLL을 찾습니다.
