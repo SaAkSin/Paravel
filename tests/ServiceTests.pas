@@ -17,10 +17,11 @@ procedure TestAccounts;
 implementation
 
 uses
-  {$ifdef UNIX}cthreads,{$endif} Classes, SysUtils, DateUtils, ssockets, Testing, Paravel.Support,
-  Paravel.Database, Paravel.Model, Paravel.Server, Paravel.Http, Paravel.Routing, Paravel.Crypto,
-  Paravel.Auth, Paravel.Application, Paravel.Cache, Paravel.Logging, Paravel.HttpClient,
-  Paravel.Queue, Paravel.Events, Paravel.Mail, Paravel.Schedule, Paravel.Accounts, Paravel.Testing;
+  {$ifdef UNIX}cthreads, BaseUnix,{$endif} Classes, SysUtils, DateUtils, ssockets, Testing,
+  Paravel.Support, Paravel.Database, Paravel.Model, Paravel.Server, Paravel.Http, Paravel.Routing,
+  Paravel.Crypto, Paravel.Auth, Paravel.Application, Paravel.Cache, Paravel.Logging,
+  Paravel.HttpClient, Paravel.Queue, Paravel.Events, Paravel.Mail, Paravel.Schedule,
+  Paravel.Accounts, Paravel.Testing;
 
 { Cache }
 
@@ -245,8 +246,22 @@ begin
   end;
 end;
 
+{$ifdef UNIX}
+{ The time that the processor has worked for this program, in hundredths of a second }
+function WorkedTime: Int64;
+var
+  Times: TMS;
+begin
+  fpTimes(Times);
+  Result := Int64(Times.tms_utime) + Times.tms_stime;
+end;
+{$endif}
+
 procedure TestHttp;
 var
+  {$ifdef UNIX}
+  Worked: Int64;
+  {$endif}
   Thread: TServerThread;
   Base: string;
   Port: Integer;
@@ -265,6 +280,11 @@ begin
   try
     CheckEquals('GET /a?b=1&c%5B0%5D=x+y'#10#10#10#10, StringReplace(Http.Get(Base + '/a',
       ['b', 1, 'c', ParseJson('["x y"]')]).Body, '%20', '+', []), 'get');
+    {$ifdef UNIX}
+    Worked := WorkedTime;
+    Sleep(500);
+    Check(WorkedTime - Worked < 10, 'a server without requests sleeps');
+    {$endif}
     Answer := Http.WithToken('secret').WithHeader('X-Test', 'yes').BaseUrl(Base)
       .Post('/a', ['name', '김', 'n', 5]);
     CheckEquals('POST /a'#10'application/json'#10'Bearer secret'#10'yes'#10'{"name":"김","n":5}',

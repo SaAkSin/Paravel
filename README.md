@@ -101,6 +101,7 @@ tests/run.sh
     * 추가: Livewire 액션이 브라우저의 스크립트에 값을 돌려주기
     * 바뀜: 페이지는 `Cache-Control: no-cache, private`로 답하고, Livewire 컴포넌트가 있는 페이지는 브라우저에 남지 않음
     * 바뀜: CSS나 JavaScript를 새로 올리면 `wire:navigate`가 페이지 전체를 다시 읽음
+    * 고침: 요청이 없어도 웹서버가 CPU 코어 하나를 거의 다 쓰던 문제
 * 0.3.0
     * 추가: MongoDB와 MongoDB에 저장하는 큐
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
