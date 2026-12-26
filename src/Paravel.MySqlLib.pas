@@ -1,6 +1,7 @@
 { The parts of the client library of MySQL that Paravel.Database uses. The library is
   loaded when it is first needed, so that programs start without it. Homebrew
-  has it: brew install mysql-client@8.4 }
+  has it: brew install mysql-client@8.4. On Windows, libmysql.dll of the server is found, or
+  one next to the program. }
 unit Paravel.MySqlLib;
 
 {$mode delphi}{$H+}
@@ -98,10 +99,11 @@ procedure LoadMySqlLibrary;
 implementation
 
 uses
-  DynLibs;
+  DynLibs, Paravel.Platform;
 
 const
-  FileName = {$ifdef DARWIN}'libmysqlclient.dylib'{$else}'libmysqlclient.so'{$endif};
+  FileName = {$ifdef WINDOWS}'libmysql.dll'{$else}
+    {$ifdef DARWIN}'libmysqlclient.dylib'{$else}'libmysqlclient.so'{$endif}{$endif};
 
 var
   Lock: TRTLCriticalSection;
@@ -125,11 +127,13 @@ var
   I: Integer;
 {$endif}
 begin
-  Result := GetEnvironmentVariable('PARAVEL_LIBMYSQL');
+  Result := EnvironmentValue('PARAVEL_LIBMYSQL');
   if Result <> '' then Exit;
+  {$ifndef WINDOWS}
   Result := ExpandFileName(ExtractFilePath(ExpandFileName(ParamStr(0))) +
     '../Frameworks/' + FileName);
   if FileExists(Result) then Exit;
+  {$endif}
 {$ifdef DARWIN}
   for I := 0 to High(Dirs) do
   begin
@@ -160,8 +164,19 @@ begin
   if Path = '' then
     raise Exception.Create('The MySQL client library was not found. ' +
       'Install it with: brew install mysql-client@8.4');
-  Loaded := LoadLibrary(Path);
-{$ifndef DARWIN}
+  Loaded := LoadFirstLibrary([Path]);
+{$ifdef WINDOWS}
+  if (Loaded = NilHandle) and (Path = FileName) then
+  begin
+    Path := EnvironmentValue('ProgramFiles') + '\MySQL\MySQL Server ';
+    Loaded := LoadFirstLibrary([Path + '8.4\lib\' + FileName, Path + '8.0\lib\' + FileName]);
+    Path := FileName;
+  end;
+  if Loaded = NilHandle then
+    raise Exception.Create('The MySQL client library was not found. Put libmysql.dll of MySQL ' +
+      'next to the program, or its place into PARAVEL_LIBMYSQL.');
+{$endif}
+{$ifdef LINUX}
   { Without the packages for developers, the file only has the name with its version:
     24 is 8.4, and 21 is 8.0. }
   if (Loaded = NilHandle) and (Path = FileName) then

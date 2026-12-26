@@ -64,7 +64,8 @@ function RuleMessage(const Name: string): string;
 implementation
 
 uses
-  StrUtils, Math, DateUtils, Character, RegExpr, NetDb, Paravel.Database, Paravel.Lang;
+  StrUtils, Math, DateUtils, Character, RegExpr, Paravel.Platform,
+  {$ifdef WINDOWS}Paravel.TimeZones, {$endif}Paravel.Database, Paravel.Lang;
 
 type
   TRuleCall = record
@@ -1077,7 +1078,6 @@ function HostExists(const Url: string): Boolean;
 var
   Host: string;
   Stop: Integer;
-  Found: THostEntry;
 begin
   Host := Copy(Url, Pos('://', Url) + 3, MaxInt);
   Stop := 1;
@@ -1087,8 +1087,7 @@ begin
   Host := Copy(Host, RPos('@', Host) + 1, MaxInt);
   if Pos(':', Host) > 0 then
     Host := Copy(Host, 1, Pos(':', Host) - 1);
-  Found := Default(THostEntry);
-  Result := GetHostByName(Host, Found) or ResolveHostByName(Host, Found);
+  Result := HostHasAddress(Host);
 end;
 
 { Another value of the same list. Name has a star in the place of a number. }
@@ -1228,7 +1227,11 @@ begin
   else if Name = 'timezone' then
     { The names of the computer, such as Asia/Seoul }
     Result := Simple and OnlyHas(S, Letters + Digits + ['/', '_', '-', '+'], False) and
+      {$ifdef WINDOWS}
+      IsTimeZone(S)
+      {$else}
       ((S = 'UTC') or (Pos('//', S) = 0) and FileExists('/usr/share/zoneinfo/' + S))
+      {$endif}
   else if (Name = 'min_digits') or (Name = 'max_digits') then
     Result := Simple and OnlyHas(S, Digits, False) and
       ((Name = 'min_digits') and (Length(S) >= NumberOf(Needed(Call, 1)[0])) or

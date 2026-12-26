@@ -652,7 +652,7 @@ var
   Answer: THttpResponse;
   Fake: TFakeAnswer;
   Receiving: TReceiving;
-  Headers, Line, CertFile: string;
+  Headers, Line: string;
   Problem: array[0..255] of AnsiChar;
   I, Code: Integer;
   Status: Int64;
@@ -720,9 +720,7 @@ begin
       Number(CURLOPT_SSL_VERIFYPEER, 0);
       Number(CURLOPT_SSL_VERIFYHOST, 0);
     end;
-    CertFile := SysUtils.GetEnvironmentVariable('SSL_CERT_FILE');
-    if CertFile <> '' then
-      Text(CURLOPT_CAINFO, CertFile);
+    ChooseCertificates(Handle);
     { All kinds of compression that the library knows }
     Text(CURLOPT_ACCEPT_ENCODING, '');
     Text(CURLOPT_USERAGENT, 'Paravel');

@@ -2,9 +2,19 @@
 #
 # On macOS the Homebrew package is used by its full path, so that another
 # version of Free Pascal can stay the default one. FPC overrides the choice.
+#
+# TARGET=win64 compiles for 64-bit Windows. ARTI_WINDOWS then names the directory that
+# scripts/setup-windows.sh of Arti Studio has made.
 
 ROOT=$PWD
-if [ -z "$FPC" ]; then
+EXE=
+if [ "$TARGET" = win64 ]; then
+  EXE=.exe
+  if [ ! -x "$ARTI_WINDOWS/bin/ppcrossx64" ]; then
+    echo "ARTI_WINDOWS has to name the directory of the compiler for Windows." >&2
+    exit 1
+  fi
+elif [ -z "$FPC" ]; then
   FPC=fpc
   for prefix in /opt/homebrew/opt/fpc /usr/local/opt/fpc; do
     if [ -x "$prefix/bin/fpc" ]; then
@@ -14,7 +24,7 @@ if [ -z "$FPC" ]; then
   done
 fi
 
-if [ -n "$FPC_PREFIX" ]; then
+if [ -n "$FPC_PREFIX" ] && [ "$TARGET" != win64 ]; then
   case $(uname -m) in
     arm64) FPC="$FPC_PREFIX/bin/ppca64" FPC_CPU=aarch64 ;;
     *) FPC="$FPC_PREFIX/bin/ppcx64" FPC_CPU=x86_64 ;;
@@ -24,7 +34,10 @@ if [ -n "$FPC_PREFIX" ]; then
 fi
 
 compile() {
-  if [ -n "$FPC_PREFIX" ]; then
+  if [ "$TARGET" = win64 ]; then
+    set -- -n -Twin64 "-Fu$ARTI_WINDOWS/units/rtl" "-Fu$ARTI_WINDOWS/units/*" "$@"
+    FPC=$ARTI_WINDOWS/bin/ppcrossx64
+  elif [ -n "$FPC_PREFIX" ]; then
     # -n: the global configuration may belong to another version.
     set -- -n "-Fu$FPC_UNITS/rtl" "-Fu$FPC_UNITS/*" "-FD$FPC_PREFIX/bin" \
       "-XR$(xcrun --show-sdk-path)" -WM11.0 "$@"

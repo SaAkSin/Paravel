@@ -118,7 +118,7 @@ procedure RegisterCacheStore(const Name: string; Store: TCacheStore);
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, Unix,{$endif} Classes, DateUtils, Math, Paravel.Crypto, Paravel.Database,
+  Classes, DateUtils, Math, Paravel.Platform, Paravel.Crypto, Paravel.Database,
   Paravel.RateLimiter, Paravel.Application;
 
 type
@@ -397,24 +397,14 @@ var
 begin
   ForceDirectories(CacheDirectory);
   Name := CacheDirectory + 'lock';
-  {$ifdef UNIX}
-  Result := fpOpen(PChar(Name), O_RDWR or O_CREAT, &600);
-  if Integer(Result) < 0 then
+  Result := LockByFile(Name);
+  if Result = THandle(-1) then
     raise EParavel.CreateFmt('%s cannot be written.', [Name]);
-  { Each opening counts for itself, so threads wait for each other as well. }
-  while (fpFlock(Result, LOCK_EX) <> 0) and (fpGetErrno = ESysEINTR) do ;
-  {$else}
-  repeat
-    Result := FileCreate(Name, fmShareExclusive);
-    if Result = THandle(-1) then
-      Sleep(1);
-  until Result <> THandle(-1);
-  {$endif}
 end;
 
 procedure TFileStore.Leave(Handle: THandle);
 begin
-  FileClose(Handle);
+  UnlockByFile(Handle);
 end;
 
 procedure TFileStore.Keep(const Key, Text: string; Expires: Int64);
@@ -425,10 +415,7 @@ begin
   Name := CacheFile(Key);
   WriteFileText(Name + '.new', IntToStr(Expires) + #10 + StringReplace(Key, #10, ' ', [rfReplaceAll]) +
     #10 + Text);
-  {$ifndef UNIX}
-  DeleteFile(Name);
-  {$endif}
-  RenameFile(Name + '.new', Name);
+  ReplaceFile(Name + '.new', Name);
 end;
 
 function TFileStore.Read(const Key: string; out Text: string; out Expires: Int64): Boolean;

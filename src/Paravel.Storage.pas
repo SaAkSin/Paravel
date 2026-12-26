@@ -110,7 +110,7 @@ function SignedS3Url(const Method, Url, Region, Key, Secret, Token: string; Time
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, Paravel.Crypto, Paravel.Routing,
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, Paravel.Platform, Paravel.Crypto, Paravel.Routing,
   Paravel.Application;
 
 type
@@ -394,6 +394,8 @@ end;
 
 function TLocalDisk.FileOf(const Path: string): string;
 begin
+  if not IsPlainPath(Path) then
+    raise EStorage.CreateFmt('"%s" is not the path of a file on Windows.', [Path]);
   Result := FRoot + '/' + Path;
 end;
 
@@ -401,7 +403,7 @@ procedure TLocalDisk.List(const Prefix: string; Deep: Boolean; Files, Folders: T
 var
   Search: TSearchRec;
 begin
-  if FindFirst(FileOf(Prefix + '*'), faAnyFile or LINK_BIT, Search) = 0 then
+  if FindFirst(FRoot + '/' + Prefix + '*', faAnyFile or LINK_BIT, Search) = 0 then
     repeat
       if (Search.Name = '.') or (Search.Name = '..') then Continue;
       if not DirectoryExists(FileOf(Prefix + Search.Name)) then
@@ -426,7 +428,7 @@ begin
   if not ForceDirectories(ExtractFileDir(Name)) then
     raise EStorage.CreateFmt('The folder of "%s" cannot be made on the disk %s.', [Path, FName]);
   WriteFileText(Name, Content);
-  if not RenameFile(Name, FileOf(Path)) then
+  if not ReplaceFile(Name, FileOf(Path)) then
   begin
     DeleteFile(Name);
     raise EStorage.CreateFmt('"%s" cannot be written on the disk %s.', [Path, FName]);
@@ -494,7 +496,7 @@ begin
   if Missing(Source) then
     NoFile(Self, Source);
   ForceDirectories(ExtractFileDir(FileOf(Clean(Target))));
-  if not RenameFile(FileOf(Clean(Source)), FileOf(Clean(Target))) then
+  if not ReplaceFile(FileOf(Clean(Source)), FileOf(Clean(Target))) then
     inherited Move(Source, Target);
 end;
 
@@ -892,7 +894,7 @@ begin
   end
   else if Root = '' then
     Root := 'storage/app' + IfThen(Name <> 'local', '/' + Name);
-  if not StartsWith('/', Root) then
+  if not IsFullPath(Root) then
     Root := BasePath(Root);
   Result := TLocalDisk.Create(Name);
   TLocalDisk(Result).FRoot := ExcludeTrailingPathDelimiter(Root);

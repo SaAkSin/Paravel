@@ -197,7 +197,7 @@ function WorkQueue(const Options: TWorkOptions; Note: TNoteEvent = nil): Integer
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, Classes, TypInfo, DateUtils, Math, Paravel.Model,
+  StrUtils, Classes, TypInfo, DateUtils, Math, Paravel.Platform, Paravel.Model,
   Paravel.Lang, Paravel.Logging, Paravel.Maintenance, Paravel.Application;
 
 type
@@ -1202,30 +1202,16 @@ begin
   Transaction.Commit;
 end;
 
-{$ifdef UNIX}
-{ The job cannot be ended alone, because nobody knows what it holds. So the program ends, and
-  what watches over it starts it again. }
-procedure TooLong(Number: cint); cdecl;
-const
-  Text: string = 'A job took too long. The worker ends.'#10;
-begin
-  fpWrite(2, PChar(Text)^, Length(Text));
-  fpKill(fpGetPid, SIGKILL);
-end;
-
-procedure StopWorking(Number: cint); cdecl;
+procedure StopWorking;
 begin
   Stopping := True;
 end;
-{$endif}
 
-{ Without a limit when Seconds is 0 }
+{ The job cannot be ended alone, because nobody knows what it holds. So the program ends, and
+  what watches over it starts it again. Without a limit when Seconds is 0 }
 procedure SetAlarm(Seconds: Integer);
 begin
-  {$ifdef UNIX}
-  fpSignal(SIGALRM, TooLong);
-  fpAlarm(Max(Seconds, 0));
-  {$endif}
+  EndAfter(Seconds, 'A job took too long. The worker ends.'#10);
 end;
 
 procedure DoJob(const Reserved: TReserved; const Options: TWorkOptions; Note: TNoteEvent);
@@ -1383,11 +1369,8 @@ begin
   if Options.Timeout >= Env('DB_QUEUE_RETRY_AFTER', 90) then
     raise EParavel.Create('--timeout has to be less than DB_QUEUE_RETRY_AFTER, which is 90 ' +
       'without it. Otherwise two workers would do the same job.');
-  {$ifdef UNIX}
   { The job that runs is done first. }
-  fpSignal(SIGTERM, StopWorking);
-  fpSignal(SIGINT, StopWorking);
-  {$endif}
+  WhenStopped(StopWorking);
   if not Options.Once and not Options.StopWhenEmpty then
     Say('Working on the queue ' + Options.Queues);
   WorkQueue(Options, Say);

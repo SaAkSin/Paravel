@@ -12,7 +12,7 @@ Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레�
 
 ## 설치
 
-Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다.
+Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다. 64비트 윈도우즈용 실행 파일은 macOS나 Linux에서 컴파일합니다([윈도우즈](docs/windows.md)).
 
 저장소를 받아 예제 `Notes`를 빌드합니다.
 
@@ -94,6 +94,8 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 0.2.3
+    * 추가: 64비트 윈도우즈
 * 0.2.1
     * 추가: 큐의 체인과 배치, 알림(메일, 데이터베이스, Slack)
     * 추가: 스트리밍 응답과 SSE, 웹소켓과 실시간 방송, Livewire의 `wire:stream`

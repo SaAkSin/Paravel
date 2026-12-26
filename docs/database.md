@@ -28,6 +28,8 @@ PostgreSQL은 `DB_CONNECTION=pgsql`이고, 나머지는 MySQL과 같습니다. `
 | MySQL | `brew install mysql-client@8.4` | `libmariadb3` | `PARAVEL_LIBMYSQL` |
 | PostgreSQL | `brew install libpq` | `libpq5` | `PARAVEL_LIBPQ` |
 
+윈도우즈에서 필요한 DLL은 [윈도우즈](windows.md#dll)에 있습니다.
+
 ## 접속 여러 개
 
 이름을 정하고 `.env`에 그 이름을 넣어 적습니다.

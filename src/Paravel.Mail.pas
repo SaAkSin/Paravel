@@ -522,9 +522,7 @@ begin
       Number(CURLOPT_USE_SSL, CURLUSESSL_ALL)
     else if Kind <> 'none' then
       Number(CURLOPT_USE_SSL, CURLUSESSL_TRY);
-    Error := SysUtils.GetEnvironmentVariable('SSL_CERT_FILE');
-    if Error <> '' then
-      Text(CURLOPT_CAINFO, Error);
+    ChooseCertificates(Handle);
     if Env('MAIL_USERNAME') <> '' then
     begin
       Text(CURLOPT_USERNAME, Env('MAIL_USERNAME'));

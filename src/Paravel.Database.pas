@@ -272,7 +272,7 @@ var
 implementation
 
 uses
-  Types, DynLibs, StrUtils, Math, Contnrs, Paravel.MySqlLib, Paravel.PgLib;
+  Types, DynLibs, StrUtils, Math, Contnrs, Paravel.Platform, Paravel.MySqlLib, Paravel.PgLib;
 
 type
   { A table has to be made again, which would delete rows of other tables. }
@@ -522,8 +522,11 @@ var
 
 procedure LoadLite;
 const
-  { macOS has it in every version, though not as a file that can be seen. }
-  FileName = {$ifdef DARWIN}'/usr/lib/libsqlite3.dylib'{$else}'libsqlite3.so.0'{$endif};
+  { macOS has it in every version, though not as a file that can be seen. Windows 10 and later
+    have one of their own, which is used when no sqlite3.dll lies next to the program. }
+  FileNames: array[0..{$ifdef WINDOWS}1{$else}0{$endif}] of string = (
+    {$ifdef WINDOWS}'sqlite3.dll', 'winsqlite3.dll'
+    {$else}{$ifdef DARWIN}'/usr/lib/libsqlite3.dylib'{$else}'libsqlite3.so.0'{$endif}{$endif});
 var
   Loaded: TLibHandle;
 
@@ -538,7 +541,7 @@ begin
   EnterCriticalSection(LiteLock);
   try
     if LiteLibrary <> NilHandle then Exit;
-    Loaded := LoadLibrary(FileName);
+    Loaded := LoadFirstLibrary(FileNames);
     if Loaded = NilHandle then
       raise EDatabase.Create('The SQLite library cannot be loaded: ' + GetLoadErrorStr);
     @sqlite3_open_v2 := Find('sqlite3_open_v2');
@@ -576,7 +579,7 @@ begin
   FPrefix := Prefix;
   LoadLite;
   FDatabase := Setting('DATABASE', 'database/database.sqlite');
-  if (FDatabase <> ':memory:') and (FDatabase[1] <> '/') then
+  if (FDatabase <> ':memory:') and not IsFullPath(FDatabase) then
     FDatabase := BasePath(FDatabase);
   if FDatabase <> ':memory:' then
     ForceDirectories(ExtractFileDir(FDatabase));

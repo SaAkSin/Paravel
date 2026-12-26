@@ -198,7 +198,7 @@ var
 implementation
 
 uses
-  DateUtils, StrUtils, Math;
+  DateUtils, StrUtils, Math, Paravel.Platform;
 
 type
   TDataItems = class(TInterfacedObject, IDataItems)
@@ -836,7 +836,7 @@ function Env(const Name, Default: string): string;
 var
   Index: Integer;
 begin
-  Result := GetEnvironmentVariable(Name);
+  Result := EnvironmentValue(Name);
   if Result <> '' then Exit;
   Index := EnvValues.IndexOfName(Name);
   if Index < 0 then Exit(Default);
@@ -1488,17 +1488,12 @@ end;
 
 function RandomToken(Bytes: Integer): string;
 var
-  Handle: TFileStream;
   Data: array of Byte;
   I: Integer;
 begin
   SetLength(Data, Bytes);
-  Handle := TFileStream.Create('/dev/urandom', fmOpenRead or fmShareDenyNone);
-  try
-    Handle.ReadBuffer(Data[0], Bytes);
-  finally
-    Handle.Free;
-  end;
+  if Bytes > 0 then
+    RandomBytes(Data[0], Bytes);
   Result := '';
   for I := 0 to Bytes - 1 do
     Result := Result + LowerCase(IntToHex(Data[I], 2));
@@ -1649,9 +1644,9 @@ end;
 
 function ReadFileText(const FileName: string): string;
 var
-  Stream: TFileStream;
+  Stream: TStream;
 begin
-  Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+  Stream := OpenToRead(FileName);
   try
     SetLength(Result, Stream.Size);
     if Result <> '' then

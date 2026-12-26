@@ -70,7 +70,7 @@ var
 implementation
 
 uses
-  StrUtils, Math;
+  StrUtils, Math, Paravel.Platform;
 
 type
   TTokenKind = (ptEnd, ptVariable, ptName, ptNumber, ptText, ptTemplate, ptSymbol);
@@ -2614,7 +2614,9 @@ begin
   Result := '';
   { A name may come from input. }
   if (Name = '') or (Pos('..', Name) > 0) or (Name[1] in ['/', '.']) or (Pos(#0, Name) > 0) then Exit;
-  Path := ViewsPath + StringReplace(Name, '.', '/', [rfReplaceAll]);
+  Path := StringReplace(Name, '.', '/', [rfReplaceAll]);
+  if not IsPlainPath(Path) then Exit;
+  Path := ViewsPath + Path;
   for I := 0 to High(Extensions) do
     if FileExists(Path + Extensions[I]) then
       Exit(Path + Extensions[I]);

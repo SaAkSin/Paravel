@@ -43,7 +43,7 @@
 
 메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에, `BROADCAST_`로 시작하는 이름은 [실시간 방송](realtime.md#설정)에, `SLACK_`은 [알림](notifications.md#길)에, `AI_`는 [AI](ai.md#설정)에 있습니다.
 
-환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, libcurl의 라이브러리 파일입니다.
+환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, libcurl의 라이브러리 파일입니다. 윈도우즈에서는 [DLL](windows.md#dll)의 경로입니다.
 
 ### 다른 사이트의 요청
 
@@ -103,6 +103,8 @@
 3. `migrate --force`를 실행합니다.
 4. 서버를 systemd 같은 서비스로 등록합니다. `SIGTERM`을 받으면 끝납니다.
 5. 웹서버에는 HTTPS가 없으므로 nginx 같은 프록시 뒤에 둡니다. 프록시의 주소를 `TRUSTED_PROXIES`에 적어야 `https` 주소와 방문자의 IP를 바르게 압니다.
+
+윈도우즈 서버에 올리는 방법은 [윈도우즈](windows.md#서버로-쓰기)에 있습니다.
 
 큐를 쓰면 `queue:work`도 서비스로 등록하고, 스케줄을 쓰면 cron에 `schedule:run`을 적습니다([큐, 이벤트, 스케줄](queue.md)).
 

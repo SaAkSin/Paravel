@@ -222,7 +222,7 @@ function LivewirePayload(const Snapshot, Token: string; const Updates: TData;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.Server,
+  {$ifdef UNIX}BaseUnix, {$endif}StrUtils, Math, zstream, base64, fpsha256, Paravel.Platform, Paravel.Server,
   Paravel.View,
   Paravel.Model, Paravel.Application, Paravel.LivewireScript;
 
@@ -352,7 +352,7 @@ begin
         {$ifdef UNIX}
         fpChmod(Temporary, &600);
         {$endif}
-        if not RenameFile(Temporary, Name) then
+        if not ReplaceFile(Temporary, Name) then
           DeleteFile(Temporary);
       end;
       Key := Trim(ReadFileText(Name));

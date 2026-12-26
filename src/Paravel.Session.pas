@@ -61,7 +61,7 @@ function SessionLifetime: Integer;
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} DateUtils, Paravel.Crypto, Paravel.Database, Paravel.Model;
+  {$ifdef UNIX}BaseUnix,{$endif} DateUtils, Paravel.Platform, Paravel.Crypto, Paravel.Database, Paravel.Model;
 
 const
   TokenName = '_token';
@@ -180,7 +180,7 @@ begin
   {$ifdef UNIX}
   fpChmod(Temporary, &600);
   {$endif}
-  if not RenameFile(Temporary, Name) then
+  if not ReplaceFile(Temporary, Name) then
     DeleteFile(Temporary);
 end;
 

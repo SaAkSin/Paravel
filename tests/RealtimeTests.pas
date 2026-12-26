@@ -234,7 +234,8 @@ end;
 function Connect: TInetSocket;
 begin
   Result := TInetSocket.Create('127.0.0.1', Server.Port);
-  Result.IOTimeout := 5000;
+  { The server closes a silent websocket after five to six seconds. }
+  Result.IOTimeout := 10000;
 end;
 
 procedure SendText(Socket: TInetSocket; const Text: string);

@@ -39,7 +39,7 @@ type
 implementation
 
 uses
-  DateUtils, Paravel.Crypto;
+  DateUtils, Paravel.Platform, Paravel.Crypto;
 
 const
   CookieName = 'paravel_maintenance';
@@ -63,7 +63,7 @@ begin
   { No request should read half of it. }
   Temporary := DownFile + '.' + RandomToken(4);
   WriteFileText(Temporary, ToJson(Options));
-  if not RenameFile(Temporary, DownFile) then
+  if not ReplaceFile(Temporary, DownFile) then
   begin
     DeleteFile(Temporary);
     raise EParavel.Create('The file ' + DownFile + ' cannot be written.');

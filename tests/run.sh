@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds and runs the tests, and builds the examples.
 # Set FPC to the compiler, and FPCFLAGS to extra options for it.
+# With TARGET=win64 it only builds the tests and the examples for Windows, to run them there.
 set -e
 cd "$(dirname "$0")/.."
 . scripts/fpc.sh
@@ -13,6 +14,13 @@ unset AI_PROVIDER AI_MODEL AI_EFFORT AI_EMBEDDINGS_URL AI_EMBEDDINGS_KEY AI_EMBE
 unset OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY XAI_API_KEY
 unset OPENAI_URL ANTHROPIC_URL GEMINI_URL XAI_URL
 compile -gl -Cr -Co -FU"$OUT/units" -FE"$OUT" tests/ParavelTests.dpr
+if [ "$TARGET" = win64 ]; then
+  for NAME in Notes Todos; do
+    scripts/build.sh "examples/$NAME/$NAME.dpr"
+  done
+  echo "On Windows, run $OUT/ParavelTests.exe with the name of an empty directory."
+  exit
+fi
 "$OUT/ParavelTests" "$OUT/work"
 
 # The tests of an example. They must not touch the database of its .env.
