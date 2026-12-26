@@ -64,6 +64,9 @@ function IsFullPath(const Path: string): Boolean;
 { Whether every part of a path with slashes can be the name of a file. On Windows, some names
   mean something else: "con" is the console, "a.txt." is a.txt, and "a.txt::$DATA" too. }
 function IsPlainPath(const Path: string): Boolean;
+{ Whether Path, below the directory Root, is not what the file is called there. Windows also gives
+  files a short name: HIDDEN~1 can be .hidden. }
+function IsShortName(const Root, Path: string): Boolean;
 { Others can still replace or delete the file while it is open. }
 function OpenToRead(const FileName: string): TStream;
 { Gives Source the name of Target, whether there is a Target or not }
@@ -189,6 +192,11 @@ end;
 function IsPlainPath(const Path: string): Boolean;
 begin
   Result := True;
+end;
+
+function IsShortName(const Root, Path: string): Boolean;
+begin
+  Result := False;
 end;
 
 function OpenToRead(const FileName: string): TStream;
@@ -684,6 +692,43 @@ begin
   Result := True;
   for Part in Path.Split(['/']) do
     Result := Result and IsPlainName(Part);
+end;
+
+{ The name that the last part of an existing FileName really has, or '' }
+function LongNameOf(const FileName: UnicodeString): UnicodeString;
+var
+  Size: DWORD;
+  I: Integer;
+begin
+  Size := GetLongPathNameW(PWideChar(FileName), nil, 0);
+  Result := '';
+  if Size = 0 then Exit;
+  SetLength(Result, Size);
+  Size := GetLongPathNameW(PWideChar(FileName), PWideChar(Result), Size);
+  if Size >= Length(Result) then
+    Size := 0;
+  SetLength(Result, Size);
+  for I := Length(Result) downto 1 do
+    if (Result[I] = '\') or (Result[I] = '/') then
+      Exit(Copy(Result, I + 1, MaxInt));
+end;
+
+function IsShortName(const Root, Path: string): Boolean;
+var
+  Part, Name: string;
+  Wide: UnicodeString;
+begin
+  Result := False;
+  Name := Root;
+  for Part in Path.Split(['/']) do
+  begin
+    Name := Name + '/' + Part;
+    { Windows puts a ~ in every short name. A file can also be called so itself. }
+    if Pos('~', Part) = 0 then Continue;
+    Wide := UTF8Decode(Name);
+    if GetFileAttributesW(PWideChar(Wide)) = INVALID_FILE_ATTRIBUTES then Exit;
+    if UnicodeUpperCase(LongNameOf(Wide)) <> UnicodeUpperCase(UTF8Decode(Part)) then Exit(True);
+  end;
 end;
 
 destructor TSharedStream.Destroy;
