@@ -58,6 +58,14 @@ if "$NOTES" load:test --users=1 --seconds=1 --budget=0.01 > "$OUT/load.txt"; the
   exit 1
 fi
 grep -q '^Too much: It costs' "$OUT/load.txt"
+# One line for each event, also when it cannot begin
+"$NOTES" load:test --users=2 --seconds=1 --json-lines > "$OUT/lines.txt"
+[ "$(cut -d '"' -f 4 "$OUT/lines.txt" | tr '\n' ' ')" = "start idle stage stage result " ]
+if "$NOTES" load:test --url=https://example.com --json-lines > "$OUT/lines.txt"; then
+  echo "The load test has asked another computer." >&2
+  exit 1
+fi
+grep -q '^{"event":"error","message":"example.com is another' "$OUT/lines.txt"
 # It works with a copy of the database, and leaves nothing behind.
 if grep -aq 'Load test' "$DB_DATABASE" || ls -d examples/Notes/storage/load-test-* 2>/dev/null; then
   echo "The load test has left something behind." >&2
