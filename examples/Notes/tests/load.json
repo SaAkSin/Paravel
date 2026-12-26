@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"get": "/"},
+    {"post": "/notes", "form": {"body": "Load test {n}"}}
+  ]
+}

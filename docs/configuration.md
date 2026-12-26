@@ -76,6 +76,7 @@
 | `storage:link` | `public/storage`를 `storage/app/public`으로 연결 |
 | `session:clear` | 모든 세션 지우기 |
 | `vite:install` | [Vite](assets.md)에 필요한 파일 만들기 |
+| `load:test --users=32 --month=1000000` | [부하 테스트](load-testing.md)와 클라우드 비용 계산 |
 | `list` | 모든 명령 |
 
 다음 명령은 프로그램이 그 유닛을 쓸 때만 있습니다.

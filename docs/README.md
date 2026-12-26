@@ -28,6 +28,7 @@
 | [파일 저장소](storage.md) | 디스크, S3, 잠시 쓰는 주소 |
 | [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |
 | [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인, 팩토리 |
+| [부하 테스트](load-testing.md) | 동시에 쓸 수 있는 사용자, 요청마다 쓰는 CPU와 메모리, 클라우드 비용 |
 | [설정, 명령, 배포](configuration.md) | `.env`, 명령, 서버에 올리기 |
 | [윈도우즈](windows.md) | 윈도우즈용으로 컴파일하기, 필요한 DLL, 서버로 쓰기, 다른 점 |
 | [소스 구성과 시험](development.md) | 유닛이 하는 일, 자동 시험 |

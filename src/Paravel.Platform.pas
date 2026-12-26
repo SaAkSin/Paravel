@@ -102,6 +102,9 @@ procedure WaitForPipes(const Readers: array of THandle; Writer: THandle; Millise
 function ProgramHasEnded(Handle: THandle; out ExitCode: Integer): Boolean;
 { Asks it to end, or ends it with Force. Windows only knows the second way. }
 procedure EndProgram(Handle: THandle; Force: Boolean);
+{ What the program with this number has needed so far: seconds of the processor, and the bytes of
+  memory that it has now, or the most it has had. False when it has ended }
+function ProgramUsage(Id: Integer; out Cpu: Double; out Memory: Int64): Boolean;
 
 { For the server }
 
@@ -119,7 +122,7 @@ implementation
 
 {$ifdef UNIX}
 uses
-  {$ifdef LINUX}Syscall, {$endif}Unix, Sockets, NetDb;
+  {$ifdef LINUX}Syscall, Math, StrUtils, {$endif}Unix, Sockets, NetDb;
 
 const
   FD_CLOEXEC = 1;
@@ -352,6 +355,74 @@ begin
   else
     fpKill(Handle, SIGTERM);
 end;
+
+{$ifdef LINUX}
+function ProgramUsage(Id: Integer; out Cpu: Double; out Memory: Int64): Boolean;
+var
+  Text: string;
+  Parts: TStringArray;
+  At: Integer;
+
+  { These files have no size. }
+  function ReadAll(const Name: string): string;
+  var
+    Handle: THandle;
+    Count: Integer;
+  begin
+    Result := '';
+    Handle := FileOpen('/proc/' + IntToStr(Id) + '/' + Name, fmOpenRead or fmShareDenyNone);
+    if Handle = THandle(-1) then Exit;
+    SetLength(Result, 16384);
+    Count := FileRead(Handle, Result[1], Length(Result));
+    SetLength(Result, Max(Count, 0));
+    FileClose(Handle);
+  end;
+
+begin
+  Cpu := 0;
+  Memory := 0;
+  { The name comes second, in parentheses, and can have anything in it. }
+  Text := ReadAll('stat');
+  Parts := Copy(Text, RPos(')', Text) + 2, MaxInt).Split([' ']);
+  Result := (Length(Parts) > 12) and (Parts[0] <> 'Z');
+  if not Result then Exit;
+  { Hundredths of a second in the program and in the system }
+  Cpu := (StrToInt64Def(Parts[11], 0) + StrToInt64Def(Parts[12], 0)) / 100;
+  Text := ReadAll('status');
+  At := Pos('VmHWM:', Text);
+  if At > 0 then
+    Memory := StrToInt64Def(Trim(Copy(Text, At + 6, Pos('kB', Text, At) - At - 6)), 0) * 1024;
+end;
+{$else}
+type
+  { rusage_info_v0 }
+  TUsageInfo = record
+    Uuid: array[0..15] of Byte;
+    UserTime, SystemTime, IdleWakeups, Interrupts, PageIns, Wired, Resident, Footprint, Started,
+      Ended: QWord;
+  end;
+  TTimeBase = record
+    Numerator, Denominator: Cardinal;
+  end;
+
+function proc_pid_rusage(Id, Flavor: cint; out Info: TUsageInfo): cint; cdecl; external 'c';
+function mach_timebase_info(out Info: TTimeBase): cint; cdecl; external 'c';
+
+function ProgramUsage(Id: Integer; out Cpu: Double; out Memory: Int64): Boolean;
+var
+  Info: TUsageInfo;
+  Base: TTimeBase;
+begin
+  Cpu := 0;
+  Memory := 0;
+  Result := (proc_pid_rusage(Id, 0, Info) = 0) and (mach_timebase_info(Base) = 0);
+  if not Result then Exit;
+  { The times are in the unit of the clock of the processor. }
+  Cpu := (Info.UserTime + Info.SystemTime) * (Base.Numerator / Base.Denominator) / 1e9;
+  { As the activity monitor shows it }
+  Memory := Info.Footprint;
+end;
+{$endif}
 
 type
   { What a new program gets. The new process must not ask for memory, so all of it is made before. }
@@ -868,6 +939,41 @@ end;
 procedure EndProgram(Handle: THandle; Force: Boolean);
 begin
   TerminateProcess(Handle, 1);
+end;
+
+type
+  { PROCESS_MEMORY_COUNTERS }
+  TMemoryCounters = record
+    Size, PageFaults: DWORD;
+    PeakWorkingSet, WorkingSet, PeakPagedPool, PagedPool, PeakNonPagedPool, NonPagedPool, PageFile,
+      PeakPageFile: PtrUInt;
+  end;
+
+function K32GetProcessMemoryInfo(Handle: THandle; out Info: TMemoryCounters; Size: DWORD): BOOL;
+  stdcall; external 'kernel32.dll';
+
+function ProgramUsage(Id: Integer; out Cpu: Double; out Memory: Int64): Boolean;
+const
+  PROCESS_QUERY_LIMITED_INFORMATION = $1000;
+  STILL_ACTIVE = 259;
+var
+  Handle: THandle;
+  Created, Ended, InSystem, InProgram: Windows.TFileTime;
+  Info: TMemoryCounters;
+  Code: DWORD;
+begin
+  Cpu := 0;
+  Memory := 0;
+  Handle := OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, DWORD(Id));
+  if Handle = 0 then Exit(False);
+  Result := GetExitCodeProcess(Handle, Code) and (Code = STILL_ACTIVE) and
+    GetProcessTimes(Handle, Created, Ended, InSystem, InProgram) and
+    K32GetProcessMemoryInfo(Handle, Info, SizeOf(Info));
+  CloseHandle(Handle);
+  if not Result then Exit;
+  { In units of 100 nanoseconds }
+  Cpu := (Int64(InSystem) + Int64(InProgram)) / 1e7;
+  Memory := Info.PeakWorkingSet;
 end;
 
 constructor TOtherProgram.Create(const Command: TStringArray; const Directory: string; const Env,
