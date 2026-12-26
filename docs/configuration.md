@@ -36,7 +36,7 @@
 | `API_TOKEN_EXPIRATION`, `API_TOKEN_PREFIX` | 끝없이, 없음 | [토큰](api.md#토큰)의 시간(분)과 첫머리 |
 | `CACHE_STORE`, `CACHE_PATH` | `file`, `storage/cache` | [캐시](cache.md) |
 | `THROTTLE_STORE` | `CACHE_STORE`가 `database`이면 그것, 아니면 `memory` | `throttle`이 횟수를 적는 캐시 |
-| `QUEUE_CONNECTION` | `sync` | [큐](queue.md). `database`는 `queue:work`가 실행 |
+| `QUEUE_CONNECTION` | `sync` | [큐](queue.md). `database`와 `mongodb`는 `queue:work`가 실행 |
 | `DB_QUEUE_RETRY_AFTER` | `90` | 끝나지 않은 일을 다른 프로그램이 가져가는 시간(초). `Timeout`보다 길어야 합니다 |
 | `FILESYSTEM_DISK` | `local` | [파일 저장소](storage.md) |
 | `LOG_CHANNEL` | `single` | `single`, `daily`, `stderr`, `null`. 쉼표로 이을 수 있음 |
@@ -86,6 +86,7 @@
 | `queue:failed`, `queue:retry`, `queue:forget` | 실패한 일 보기, 다시 하기, 지우기 |
 | `queue:prune-batches --hours=24` | 끝난 지 오래된 배치 지우기 |
 | `queue:clear`, `queue:restart` | 기다리는 일 지우기, 일하는 프로그램 끝내기 |
+| `queue:work --connection=mongodb` | `QUEUE_CONNECTION`과 다른 곳의 일. `queue:failed`, `queue:retry`, `queue:forget`, `queue:clear`도 받습니다 |
 | `schedule:run`, `schedule:work`, `schedule:list` | 정해진 시간의 일 |
 | `cache:clear`, `cache:prune` | 캐시를 모두, 또는 지난 것만 지우기 |
 | `tokens:prune --hours=24` | 지난 토큰 지우기 |

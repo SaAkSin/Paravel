@@ -25,6 +25,7 @@
     sync       at once, in the same request. This is the default.
     database   in the table jobs, which Queue.CreateTables makes in a migration. The command
                queue:work does the jobs, in a program of its own.
+    mongodb    the same in a collection of MongoDB, with the unit Paravel.MongoQueue
     null       never
 
   Jobs one after the other, where the next one starts when the one before it is done:
@@ -159,9 +160,10 @@ type
     { Where all jobs of a class go, so that not each Push has to say it }
     class procedure Route(JobClass: TJobClass; const QueueName: string;
       const Connection: string = ''); static;
-    { How many wait }
-    class function Size(const QueueName: string = 'default'): Integer; static;
-    { The tables jobs and failed_jobs, for a migration }
+    { How many wait. Without a Connection, it is the one from .env. }
+    class function Size(const QueueName: string = 'default';
+      const Connection: string = ''): Integer; static;
+    { The tables jobs and failed_jobs of the connection database, for a migration }
     class procedure CreateTables; static;
     class procedure DropTables; static;
     { The table job_batches }
@@ -175,7 +177,44 @@ type
     class procedure StopFaking; static;
   end;
 
+  { A job that a worker has taken }
+  TReservedJob = record
+    Id, QueueName, Payload: string;
+    { With this one }
+    Attempts: Integer;
+  end;
+
+  { Where jobs wait. The store database is here, and Paravel.MongoQueue has another one. Several
+    workers use it at the same time, and each of them can end at any moment. }
+  TQueueStore = class
+  public
+    { Leaves the job out when another one with this UniqueKey is there. '' for any number }
+    procedure Insert(const QueueName, Payload, UniqueKey: string; Delay: Integer); virtual; abstract;
+    { The oldest job that may run now. One that was taken RetryAfter seconds ago counts too,
+      because its worker must have died. }
+    function Take(const QueueName: string; RetryAfter: Integer; out Job: TReservedJob): Boolean;
+      virtual; abstract;
+    procedure PutBack(const Job: TReservedJob; Seconds: Integer); virtual; abstract;
+    { Takes a job away that has ended, stores what comes next with StoreFollowing and returns the
+      same. With an Error, the job is written down as failed. Does nothing when another worker has
+      the job by now. }
+    function Finish(const Job: TReservedJob; const Error: string): TDataArray; virtual; abstract;
+    { How many wait or run }
+    function Size(const QueueName: string): Integer; virtual; abstract;
+    { Returns how many it has deleted }
+    function Clear(const QueueName: string): Integer; virtual; abstract;
+    { Maps with id, queue, payload, exception and failed_at }
+    function Failures: TDataArray; virtual; abstract;
+    { nil when there is none }
+    function FindFailure(const Id: string): TDataArray; virtual; abstract;
+    { Puts a failed job into its queue again }
+    procedure Retry(const Failure: TData); virtual; abstract;
+    procedure Forget(const Failure: TData); virtual; abstract;
+  end;
+
   TWorkOptions = record
+    { The name of the store }
+    Connection: string;
     { In the order of their importance, with commas }
     Queues: string;
     Tries, Timeout, Sleep, MaxJobs, MaxSeconds: Integer;
@@ -186,12 +225,21 @@ type
   end;
 
 procedure RegisterJob(JobClass: TJobClass);
+{ Name is for QUEUE_CONNECTION. }
+procedure RegisterQueueStore(const Name: string; Store: TQueueStore);
+{ Raises an error when there is none }
+function FindQueueStore(const Name: string): TQueueStore;
+{ For a store: puts what comes after a job into the queues, and returns it. Error is '' when the
+  job was done. }
+function StoreFollowing(const Payload: TData; const Error: string): TDataArray;
+{ Does those of the jobs that are for now }
+procedure RunPlans(const Plans: TDataArray);
 { Published properties as a map, and back again. A model becomes its key. }
 function PackObject(Item: TDataObject): TData;
 procedure UnpackObject(Item: TDataObject; const Data: TData);
 
 function DefaultWork: TWorkOptions;
-{ Does the jobs of the table. Returns how many. Note gets a line for each one. }
+{ Does the jobs that wait. Returns how many. Note gets a line for each one. }
 function WorkQueue(const Options: TWorkOptions; Note: TNoteEvent = nil): Integer;
 
 implementation
@@ -206,14 +254,29 @@ type
     QueueName, Connection: string;
   end;
 
-  { A row of the table jobs that this worker has taken }
-  TReserved = record
-    Id: Int64;
-    QueueName, Payload: string;
-    Attempts: Integer;
+  TNamedStore = record
+    Name: string;
+    Store: TQueueStore;
+  end;
+
+  { The tables jobs and failed_jobs }
+  TTableStore = class(TQueueStore)
+  public
+    procedure Insert(const QueueName, Payload, UniqueKey: string; Delay: Integer); override;
+    function Take(const QueueName: string; RetryAfter: Integer; out Job: TReservedJob): Boolean;
+      override;
+    procedure PutBack(const Job: TReservedJob; Seconds: Integer); override;
+    function Finish(const Job: TReservedJob; const Error: string): TDataArray; override;
+    function Size(const QueueName: string): Integer; override;
+    function Clear(const QueueName: string): Integer; override;
+    function Failures: TDataArray; override;
+    function FindFailure(const Id: string): TDataArray; override;
+    procedure Retry(const Failure: TData); override;
+    procedure Forget(const Failure: TData); override;
   end;
 
 var
+  Stores: array of TNamedStore;
   JobClasses: array of TJobClass;
   Routes: array of TQueueRoute;
   Faking: Boolean = False;
@@ -223,6 +286,40 @@ var
 function UnixNow: Int64;
 begin
   Result := DateTimeToUnix(Now, False);
+end;
+
+{ Stores }
+
+procedure RegisterQueueStore(const Name: string; Store: TQueueStore);
+begin
+  SetLength(Stores, Length(Stores) + 1);
+  Stores[High(Stores)].Name := Name;
+  Stores[High(Stores)].Store := Store;
+end;
+
+function FindQueueStore(const Name: string): TQueueStore;
+var
+  Item: TNamedStore;
+  Names: string;
+begin
+  Names := 'sync, null';
+  for Item in Stores do
+  begin
+    if Item.Name = Name then Exit(Item.Store);
+    Names := Names + ', ' + Item.Name;
+  end;
+  if Name = 'mongodb' then
+    raise EParavel.Create('The queue connection mongodb needs Paravel.MongoQueue in the uses ' +
+      'clause of the program.');
+  raise EParavel.CreateFmt('There is no queue connection "%s". It can be %s.', [Name, Names]);
+end;
+
+{ For workers and commands. With sync, only jobs that ask for another connection wait. }
+function UsualConnection: string;
+begin
+  Result := Env('QUEUE_CONNECTION', 'sync');
+  if (Result = 'sync') or (Result = 'null') then
+    Result := 'database';
 end;
 
 { Published properties }
@@ -492,42 +589,15 @@ end;
 
 procedure RunNow(const Payload: string); forward;
 
-procedure InsertJob(const QueueName, Payload, UniqueKey: string; Delay: Integer);
-var
-  Transaction: ITransaction;
-  Key: TData;
-begin
-  Key := TData.Null;
-  if UniqueKey <> '' then
-    Key := UniqueKey;
-  try
-    { An error must not spoil a transaction around it. }
-    if (UniqueKey <> '') and (DB.Connection.Level > 0) then
-      Transaction := DB.Transaction;
-    DB.Statement('insert into `jobs` (`queue`, `payload`, `attempts`, `available_at`, ' +
-      '`created_at`, `unique_key`) values (?, ?, 0, ?, ?, ?)', [QueueName, Payload, UnixNow + Delay,
-      UnixNow, Key]);
-    if Transaction <> nil then
-      Transaction.Commit;
-  except
-    on E: EDatabase do
-      { The same job waits already. }
-      if (UniqueKey = '') or not E.IsDuplicate then
-        raise;
-  end;
-end;
-
-{ Puts a planned job into the table, if that is where it goes }
+{ Puts a planned job into its queue, unless it is for now }
 procedure StorePlan(const Plan: TData; const UniqueKey: string = '');
 var
   Connection: string;
 begin
   Connection := Plan['connection'].AsString;
-  if Connection = 'database' then
-    InsertJob(Plan['queue'].AsString, ToJson(Plan['payload']), UniqueKey, Plan['delay'].AsInteger)
-  else if (Connection <> 'sync') and (Connection <> 'null') then
-    raise EParavel.CreateFmt('There is no queue connection "%s". It can be sync, database or null.',
-      [Connection]);
+  if (Connection <> 'sync') and (Connection <> 'null') then
+    FindQueueStore(Connection).Insert(Plan['queue'].AsString, ToJson(Plan['payload']), UniqueKey,
+      Plan['delay'].AsInteger);
 end;
 
 { Does a planned job, if it is for now. This is apart from StorePlan, because the jobs must not
@@ -679,6 +749,14 @@ begin
     end;
 end;
 
+{ The numbers of the batch have to change in one transaction with its jobs. }
+procedure CheckBatch(const Plan: TData);
+begin
+  if (Plan['connection'].AsString <> 'sync') and (Plan['connection'].AsString <> 'database') then
+    raise EParavel.CreateFmt('A batch cannot have jobs in the queue connection %s. It can be ' +
+      'database or sync.', [Plan['connection'].AsString]);
+end;
+
 procedure StoreBatchPlans(const Plans: TDataArray; const Id: string);
 var
   Plan: TData;
@@ -766,6 +844,7 @@ begin
       Plan['connection'] := FConnection;
     if Plan['connection'].AsString = 'null' then
       raise EParavel.Create('A batch would never end with the queue connection null.');
+    CheckBatch(Plan);
   end;
   Id := RandomToken(16);
   if Faking then
@@ -935,10 +1014,13 @@ end;
 
 procedure TBatch.Add(const Jobs: array of TJob);
 var
+  Plan: TData;
   Plans: TDataArray;
   Transaction: ITransaction;
 begin
   Plans := PlanJobs(Jobs);
+  for Plan in Plans do
+    CheckBatch(Plan);
   Transaction := DB.Transaction;
   DB.Statement('update `job_batches` set `total_jobs` = `total_jobs` + ?, `pending_jobs` = ' +
     '`pending_jobs` + ?, `finished_at` = null where `id` = ?', [Length(Plans), Length(Plans), FId]);
@@ -1037,10 +1119,12 @@ begin
   Routes[High(Routes)].Connection := Connection;
 end;
 
-class function Queue.Size(const QueueName: string): Integer;
+class function Queue.Size(const QueueName, Connection: string): Integer;
 begin
-  Result := DB.Select('select count(*) as total from `jobs` where `queue` = ?',
-    [QueueName])[0]['total'].AsInteger;
+  if Connection = '' then
+    Result := FindQueueStore(UsualConnection).Size(QueueName)
+  else
+    Result := FindQueueStore(Connection).Size(QueueName);
 end;
 
 class procedure Queue.CreateTables;
@@ -1116,10 +1200,130 @@ begin
   FakePushed := nil;
 end;
 
+{ The tables }
+
+procedure TTableStore.Insert(const QueueName, Payload, UniqueKey: string; Delay: Integer);
+var
+  Transaction: ITransaction;
+  Key: TData;
+begin
+  Key := TData.Null;
+  if UniqueKey <> '' then
+    Key := UniqueKey;
+  try
+    { An error must not spoil a transaction around it. }
+    if (UniqueKey <> '') and (DB.Connection.Level > 0) then
+      Transaction := DB.Transaction;
+    DB.Statement('insert into `jobs` (`queue`, `payload`, `attempts`, `available_at`, ' +
+      '`created_at`, `unique_key`) values (?, ?, 0, ?, ?, ?)', [QueueName, Payload, UnixNow + Delay,
+      UnixNow, Key]);
+    if Transaction <> nil then
+      Transaction.Commit;
+  except
+    on E: EDatabase do
+      { The same job waits already. }
+      if (UniqueKey = '') or not E.IsDuplicate then
+        raise;
+  end;
+end;
+
+function TTableStore.Take(const QueueName: string; RetryAfter: Integer;
+  out Job: TReservedJob): Boolean;
+var
+  Rows: TDataArray;
+begin
+  repeat
+    Rows := DB.Select('select `id`, `payload`, `attempts` from `jobs` where `queue` = ? and ' +
+      '`available_at` <= ? and (`reserved_at` is null or `reserved_at` <= ?) order by `id` limit 1',
+      [QueueName, UnixNow, UnixNow - RetryAfter]);
+    if Rows = nil then Exit(False);
+    Job.Id := Rows[0]['id'].AsString;
+    Job.QueueName := QueueName;
+    Job.Payload := Rows[0]['payload'].AsString;
+    Job.Attempts := Rows[0]['attempts'].AsInteger + 1;
+    { Only one worker can find the old number of attempts. }
+  until DB.Statement('update `jobs` set `reserved_at` = ?, `attempts` = ? where `id` = ? and ' +
+    '`attempts` = ?', [UnixNow, Job.Attempts, StrToInt64(Job.Id), Job.Attempts - 1]) = 1;
+  Result := True;
+end;
+
+procedure TTableStore.PutBack(const Job: TReservedJob; Seconds: Integer);
+begin
+  DB.Statement('update `jobs` set `reserved_at` = null, `available_at` = ? where `id` = ?',
+    [UnixNow + Seconds, StrToInt64(Job.Id)]);
+end;
+
+function TTableStore.Finish(const Job: TReservedJob; const Error: string): TDataArray;
+var
+  Transaction: ITransaction;
+begin
+  Result := nil;
+  Transaction := DB.Transaction;
+  { A row that is gone was given to another worker, because this one took too long. That one says
+    what comes next. }
+  if DB.Statement('delete from `jobs` where `id` = ? and `attempts` = ?', [StrToInt64(Job.Id),
+    Job.Attempts]) = 1 then
+  begin
+    if Error <> '' then
+      DB.Statement('insert into `failed_jobs` (`uuid`, `connection`, `queue`, `payload`, ' +
+        '`exception`, `failed_at`) values (?, ?, ?, ?, ?, ?)', [RandomToken(16), 'database',
+        Job.QueueName, Job.Payload, Error, Now]);
+    Result := StoreFollowing(ParseJson(Job.Payload), Error);
+  end;
+  Transaction.Commit;
+end;
+
+function TTableStore.Size(const QueueName: string): Integer;
+begin
+  Result := DB.Select('select count(*) as total from `jobs` where `queue` = ?',
+    [QueueName])[0]['total'].AsInteger;
+end;
+
+function TTableStore.Clear(const QueueName: string): Integer;
+begin
+  Result := DB.Statement('delete from `jobs` where `queue` = ?', [QueueName]);
+end;
+
+function TTableStore.Failures: TDataArray;
+begin
+  Result := DB.Select('select * from `failed_jobs` order by `id`');
+end;
+
+function TTableStore.FindFailure(const Id: string): TDataArray;
+var
+  Number: Int64;
+begin
+  Result := nil;
+  if TryStrToInt64(Id, Number) then
+    Result := DB.Select('select * from `failed_jobs` where `id` = ?', [Number]);
+end;
+
+procedure TTableStore.Retry(const Failure: TData);
+var
+  Payload: TData;
+  Transaction: ITransaction;
+begin
+  Transaction := DB.Transaction;
+  Insert(Failure['queue'].AsString, Failure['payload'].AsString, '', 0);
+  Forget(Failure);
+  Payload := ParseJson(Failure['payload'].AsString);
+  { It waits again, and the batch may succeed after all. }
+  if Payload.Has('batch') then
+    DB.Statement('update `job_batches` set `failed_jobs` = `failed_jobs` - 1, `cancelled_at` = ' +
+      'null where `id` = ?', [Payload['batch']]);
+  Transaction.Commit;
+end;
+
+procedure TTableStore.Forget(const Failure: TData);
+begin
+  DB.Statement('delete from `failed_jobs` where `id` = ?', [Failure['id']]);
+end;
+
 { The worker }
 
 function DefaultWork: TWorkOptions;
 begin
+  Result.Connection := UsualConnection;
   Result.Queues := Env('DB_QUEUE', 'default');
   Result.Tries := 1;
   Result.Timeout := 60;
@@ -1131,75 +1335,10 @@ begin
   Result.Force := False;
 end;
 
-{ Takes the oldest job that may run now. Several workers can ask at the same time. }
-function TakeJob(const Queues: TStringArray; out Job: TReserved): Boolean;
-var
-  Name: string;
-  Rows: TDataArray;
-  Lost: Int64;
+{ The seconds after which the worker of a job counts as dead }
+function RetryAfter: Integer;
 begin
-  { Somebody took it so long ago that the worker must have died. }
-  Lost := UnixNow - Env('DB_QUEUE_RETRY_AFTER', 90);
-  for Name in Queues do
-    repeat
-      Rows := DB.Select('select `id`, `payload`, `attempts` from `jobs` where `queue` = ? and ' +
-        '`available_at` <= ? and (`reserved_at` is null or `reserved_at` <= ?) order by `id` limit 1',
-        [Trim(Name), UnixNow, Lost]);
-      if Rows = nil then Break;
-      Job.Id := Rows[0]['id'].AsInteger;
-      Job.QueueName := Trim(Name);
-      Job.Payload := Rows[0]['payload'].AsString;
-      Job.Attempts := Rows[0]['attempts'].AsInteger + 1;
-      { Only one worker can find the old number of attempts. }
-      if DB.Statement('update `jobs` set `reserved_at` = ?, `attempts` = ? where `id` = ? and ' +
-        '`attempts` = ?', [UnixNow, Job.Attempts, Job.Id, Job.Attempts - 1]) = 1 then
-        Exit(True);
-    until False;
-  Result := False;
-end;
-
-procedure PutBack(const Job: TReserved; Seconds: Integer);
-begin
-  DB.Statement('update `jobs` set `reserved_at` = null, `available_at` = ? where `id` = ?',
-    [UnixNow + Seconds, Job.Id]);
-end;
-
-{ A row that is gone was given to another worker, because this one took too long. That one says
-  what comes next. }
-function DeleteRow(const Job: TReserved): Boolean;
-begin
-  Result := DB.Statement('delete from `jobs` where `id` = ? and `attempts` = ?', [Job.Id,
-    Job.Attempts]) = 1;
-end;
-
-{ Returns what RunPlans has to do }
-function StoreSuccess(const Job: TReserved): TDataArray;
-var
-  Transaction: ITransaction;
-begin
-  Result := nil;
-  Transaction := DB.Transaction;
-  if DeleteRow(Job) then
-    Result := StoreFollowing(ParseJson(Job.Payload), '');
-  Transaction.Commit;
-end;
-
-function StoreFailure(const Job: TReserved; const Error: string): TDataArray;
-var
-  Transaction: ITransaction;
-begin
-  Result := nil;
-  Transaction := DB.Transaction;
-  if not DeleteRow(Job) then
-  begin
-    Transaction.Commit;
-    Exit;
-  end;
-  DB.Statement('insert into `failed_jobs` (`uuid`, `connection`, `queue`, `payload`, `exception`, ' +
-    '`failed_at`) values (?, ?, ?, ?, ?, ?)', [RandomToken(16), 'database', Job.QueueName,
-    Job.Payload, Error, Now]);
-  Result := StoreFollowing(ParseJson(Job.Payload), Error);
-  Transaction.Commit;
+  Result := Env('DB_QUEUE_RETRY_AFTER', 90);
 end;
 
 procedure StopWorking;
@@ -1214,7 +1353,8 @@ begin
   EndAfter(Seconds, 'A job took too long. The worker ends.'#10);
 end;
 
-procedure DoJob(const Reserved: TReserved; const Options: TWorkOptions; Note: TNoteEvent);
+procedure DoJob(Store: TQueueStore; const Reserved: TReservedJob; const Options: TWorkOptions;
+  Note: TNoteEvent);
 var
   Scope: TScope;
   Job: TJob;
@@ -1268,25 +1408,25 @@ begin
     begin
       if Job.FReleaseWanted then
       begin
-        PutBack(Reserved, Job.FReleaseDelay);
+        Store.PutBack(Reserved, Job.FReleaseDelay);
         Tell('released');
       end
       else
       begin
-        Following := StoreSuccess(Reserved);
+        Following := Store.Finish(Reserved, '');
         Tell('done');
       end;
     end
     else if (Job <> nil) and not Job.FFailWanted and ((Tries <= 0) or (Reserved.Attempts < Tries)) then
     begin
       Logger.Warning(Name + ' will be tried again. ' + Error);
-      PutBack(Reserved, Job.Backoff(Reserved.Attempts));
+      Store.PutBack(Reserved, Job.Backoff(Reserved.Attempts));
       Tell('failed, and will be tried again');
     end
     else
     begin
       Logger.Error(Name + ' failed. ' + Error);
-      Following := StoreFailure(Reserved, Error);
+      Following := Store.Finish(Reserved, Error);
       if Job <> nil then
         TellFailed(Job, Error);
       Tell('failed: ' + Error);
@@ -1318,22 +1458,34 @@ end;
 
 function WorkQueue(const Options: TWorkOptions; Note: TNoteEvent): Integer;
 var
-  Job: TReserved;
+  Store: TQueueStore;
+  Job: TReservedJob;
   Queues: TStringArray;
   Start: QWord;
   Restart: string;
   I: Integer;
+
+  function TakeJob: Boolean;
+  var
+    Name: string;
+  begin
+    for Name in Queues do
+      if Store.Take(Trim(Name), RetryAfter, Job) then Exit(True);
+    Result := False;
+  end;
+
 begin
   Result := 0;
   Stopping := False;
+  Store := FindQueueStore(Options.Connection);
   Queues := SplitText(Options.Queues, ',');
   Start := GetTickCount64;
   Restart := RestartText;
   while not Stopping do
   begin
-    if (Options.Force or not Maintenance.IsDown) and TakeJob(Queues, Job) then
+    if (Options.Force or not Maintenance.IsDown) and TakeJob then
     begin
-      DoJob(Job, Options, Note);
+      DoJob(Store, Job, Options, Note);
       Inc(Result);
       if Options.Once or (Options.MaxJobs > 0) and (Result >= Options.MaxJobs) then Exit;
     end
@@ -1357,6 +1509,7 @@ var
   Options: TWorkOptions;
 begin
   Options := DefaultWork;
+  Options.Connection := Option(Args, 'connection', Options.Connection);
   Options.Queues := Option(Args, 'queue', Options.Queues);
   Options.Tries := StrToIntDef(Option(Args, 'tries', ''), Options.Tries);
   Options.Timeout := StrToIntDef(Option(Args, 'timeout', ''), Options.Timeout);
@@ -1366,7 +1519,7 @@ begin
   Options.Once := HasOption(Args, 'once');
   Options.StopWhenEmpty := HasOption(Args, 'stop-when-empty');
   Options.Force := HasOption(Args, 'force');
-  if Options.Timeout >= Env('DB_QUEUE_RETRY_AFTER', 90) then
+  if Options.Timeout >= RetryAfter then
     raise EParavel.Create('--timeout has to be less than DB_QUEUE_RETRY_AFTER, which is 90 ' +
       'without it. Otherwise two workers would do the same job.');
   { The job that runs is done first. }
@@ -1376,29 +1529,35 @@ begin
   WorkQueue(Options, Say);
 end;
 
+{ The store of --connection, or the usual one }
+function StoreOf(const Args: TStringArray): TQueueStore;
+begin
+  Result := FindQueueStore(Option(Args, 'connection', UsualConnection));
+end;
+
 procedure ListFailed(const Args: TStringArray);
 var
   Row: TData;
 begin
-  for Row in DB.Select('select `id`, `queue`, `payload`, `exception`, `failed_at` from ' +
-    '`failed_jobs` order by `id`') do
+  for Row in StoreOf(Args).Failures do
     Say(Format('  %s  %s  %s  %s', [Row['id'].AsString, Row['failed_at'].AsString,
       ParseJson(Row['payload'].AsString)['job'].AsString, CharCopy(StringReplace(
       Row['exception'].AsString, #10, ' ', [rfReplaceAll]), 1, 100)]));
 end;
 
-{ The numbers after the command, or all of them for "all" }
+{ Those after the command, or all of them for "all" }
 function ChosenFailures(const Args: TStringArray): TDataArray;
 var
   Arg: string;
-  Id: Int64;
+  Store: TQueueStore;
 begin
   Result := nil;
+  Store := StoreOf(Args);
   for Arg in Args do
     if Arg = 'all' then
-      Exit(DB.Select('select * from `failed_jobs` order by `id`'))
-    else if TryStrToInt64(Arg, Id) then
-      Result := Concat(Result, DB.Select('select * from `failed_jobs` where `id` = ?', [Id]));
+      Exit(Store.Failures)
+    else if not StartsWith('--', Arg) then
+      Result := Concat(Result, Store.FindFailure(Arg));
 end;
 
 function FailuresOfBatch(const Id: string): TDataArray;
@@ -1406,36 +1565,30 @@ var
   Row: TData;
 begin
   Result := nil;
-  for Row in DB.Select('select * from `failed_jobs` order by `id`') do
+  for Row in FindQueueStore('database').Failures do
     if ParseJson(Row['payload'].AsString)['batch'].AsString = Id then
       Result := Concat(Result, [Row]);
 end;
 
 procedure RetryFailed(const Args: TStringArray);
 var
-  Row, Payload: TData;
+  Row: TData;
   Rows: TDataArray;
-  Transaction: ITransaction;
+  Store: TQueueStore;
 begin
+  Store := StoreOf(Args);
   if Option(Args, 'batch', '') <> '' then
-    Rows := FailuresOfBatch(Option(Args, 'batch', ''))
+  begin
+    Store := FindQueueStore('database');
+    Rows := FailuresOfBatch(Option(Args, 'batch', ''));
+  end
   else
     Rows := ChosenFailures(Args);
   if Rows = nil then
-    raise EParavel.Create('There is no such job. queue:failed shows the numbers, and queue:retry ' +
+    raise EParavel.Create('There is no such job. queue:failed shows the ids, and queue:retry ' +
       'needs some of them, all, or --batch=.');
   for Row in Rows do
-  begin
-    Transaction := DB.Transaction;
-    InsertJob(Row['queue'].AsString, Row['payload'].AsString, '', 0);
-    DB.Statement('delete from `failed_jobs` where `id` = ?', [Row['id']]);
-    Payload := ParseJson(Row['payload'].AsString);
-    { It waits again, and the batch may succeed after all. }
-    if Payload.Has('batch') then
-      DB.Statement('update `job_batches` set `failed_jobs` = `failed_jobs` - 1, `cancelled_at` = ' +
-        'null where `id` = ?', [Payload['batch']]);
-    Transaction.Commit;
-  end;
+    Store.Retry(Row);
   Say(Format('%d jobs are in the queue again.', [Length(Rows)]));
 end;
 
@@ -1446,10 +1599,10 @@ var
 begin
   Rows := ChosenFailures(Args);
   if Rows = nil then
-    raise EParavel.Create('There is no such job. queue:forget needs the numbers from ' +
+    raise EParavel.Create('There is no such job. queue:forget needs the ids from ' +
       'queue:failed, or all.');
   for Row in Rows do
-    DB.Statement('delete from `failed_jobs` where `id` = ?', [Row['id']]);
+    StoreOf(Args).Forget(Row);
   Say(Format('%d failed jobs are forgotten.', [Length(Rows)]));
 end;
 
@@ -1457,8 +1610,8 @@ procedure ClearQueue(const Args: TStringArray);
 begin
   if Application.IsProduction and not HasOption(Args, 'force') then
     raise EParavel.Create('APP_ENV is production. Add --force to do it anyway.');
-  Say(Format('%d jobs deleted.', [DB.Statement('delete from `jobs` where `queue` = ?',
-    [Option(Args, 'queue', DefaultWork.Queues)])]));
+  Say(Format('%d jobs deleted.', [StoreOf(Args).Clear(Option(Args, 'queue',
+    DefaultWork.Queues))]));
 end;
 
 procedure PruneBatches(const Args: TStringArray);
@@ -1475,8 +1628,9 @@ begin
 end;
 
 initialization
-  RegisterCommand('queue:work', 'Do the jobs of the queue: --queue=default --tries=1 --timeout=60 ' +
-    '--sleep=3 --once --stop-when-empty --max-jobs=0 --max-time=0 --force', Work);
+  RegisterQueueStore('database', TTableStore.Create);
+  RegisterCommand('queue:work', 'Do the jobs of the queue: --queue=default --connection= --tries=1 ' +
+    '--timeout=60 --sleep=3 --once --stop-when-empty --max-jobs=0 --max-time=0 --force', Work);
   RegisterCommand('queue:failed', 'Show the jobs that have failed', ListFailed);
   RegisterCommand('queue:retry', 'Try failed jobs again: 5, all or --batch=', RetryFailed);
   RegisterCommand('queue:forget', 'Forget failed jobs: 5 or all', ForgetFailed);
