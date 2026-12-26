@@ -78,6 +78,7 @@ Result := View('posts.index', ['posts', Posts]);
 | 여러 길로 알리기, 열려 있는 페이지에 바로 보내기 | [알림](docs/notifications.md), [스트리밍과 실시간 방송](docs/realtime.md) |
 | 언어 모델에게 묻기 | [AI](docs/ai.md) |
 | 다른 서버의 API 쓰기, 값을 얼마 동안 두기 | [다른 서버에 요청하기](docs/http-client.md), [캐시와 잠금](docs/cache.md) |
+| 다른 프로그램 실행하기 | [다른 프로그램 실행하기](docs/process.md) |
 | 프로젝트의 테스트를 쓰고 실행하기 | [테스트](docs/testing.md) |
 | 설정을 바꾸고 서버에 올리기 | [설정, 명령, 배포](docs/configuration.md) |
 
@@ -100,6 +101,7 @@ tests/run.sh
     * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
     * 추가: MCP 서버. 다른 프로그램의 언어 모델이 쓰는 도구
     * 추가: HTTP 요청마다 인증 기관 파일과 응답의 최대 크기를 정하기
+    * 추가: 다른 프로그램 실행하기
 * 0.2.3
     * 추가: 64비트 윈도우즈
 * 0.2.1

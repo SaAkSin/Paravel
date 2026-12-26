@@ -851,10 +851,8 @@ begin
       end;
     if IsDebug then
       OnQuery := RememberStatement;
-    {$ifdef UNIX}
     { A browser that closes a connection must not end the program. }
-    fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
-    {$endif}
+    IgnoreBrokenPipes;
     WhenStopped(StopServer);
     { A table that is missing is the first error of nearly everybody. }
     Pending := 0;

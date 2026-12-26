@@ -187,6 +187,9 @@ type
     { After Http.Fake. Url can have * for any text. }
     procedure AssertHttpSent(const Url: string; const Method: string = '');
     procedure AssertNothingHttpSent;
+    { After Process.Fake. Command can have * for any text: "git push*" }
+    procedure AssertProcessRan(const Command: string);
+    procedure AssertNothingRan;
   end;
 
 { Called by the unit with the tests, in its initialization }
@@ -198,8 +201,8 @@ implementation
 
 uses
   {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, testregistry, Paravel.Platform,
-  Paravel.Database, Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient, Paravel.Mail,
-  Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
+  Paravel.Database, Paravel.Session, Paravel.Cache, Paravel.Broadcast, Paravel.HttpClient,
+  Paravel.Process, Paravel.Mail, Paravel.Storage, Paravel.Tokens, Paravel.Lang, Paravel.RateLimiter;
 
 type
   TTestResponse = class(TInterfacedObject, ITestResponse)
@@ -613,6 +616,7 @@ begin
     Ai.StopFaking;
     Event.StopFaking;
     Http.StopFaking;
+    Process.StopFaking;
     Storage.StopFaking;
     Lang.SetLocale('');
     if Env('CACHE_STORE') = 'memory' then
@@ -1145,6 +1149,29 @@ procedure TFeatureTestCase.AssertNothingHttpSent;
 begin
   if Http.Recorded.Count > 0 then
     Fail('There are requests: ' + ToJson(Http.Recorded));
+end;
+
+procedure TFeatureTestCase.AssertProcessRan(const Command: string);
+var
+  I, J: Integer;
+  Parts: TData;
+  Line: string;
+begin
+  for I := 0 to Process.Recorded.Count - 1 do
+  begin
+    Parts := Process.Recorded.At(I)['command'];
+    Line := Parts.At(0).AsString;
+    for J := 1 to Parts.Count - 1 do
+      Line := Line + ' ' + Parts.At(J).AsString;
+    if MatchesPattern(Command, Line) then Exit;
+  end;
+  Fail(Format('%s did not run. The processes: %s', [Command, ToJson(Process.Recorded)]));
+end;
+
+procedure TFeatureTestCase.AssertNothingRan;
+begin
+  if Process.Recorded.Count > 0 then
+    Fail('There are processes: ' + ToJson(Process.Recorded));
 end;
 
 { The program }

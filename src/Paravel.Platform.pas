@@ -21,6 +21,30 @@ type
   {$endif}
   PPollItem = ^TPollItem;
 
+  { A program that this one has started, with a pipe for each of its three files. It goes on when
+    this object is freed. }
+  TOtherProgram = class
+  private
+    {$ifdef WINDOWS}
+    FProcess: TObject;
+    {$endif}
+    FHandle, FInputPipe, FOutputPipe, FErrorPipe: THandle;
+    FId: Integer;
+  public
+    { The first part of Command is a file with its directory. Env has names and values in turn. The program does not
+      get the variables in Hidden. }
+    constructor Create(const Command: TStringArray; const Directory: string; const Env,
+      Hidden: TStringArray);
+    destructor Destroy; override;
+    procedure CloseInput;
+    property Id: Integer read FId;
+    property Handle: THandle read FHandle;
+    { None of them makes this program wait. }
+    property InputPipe: THandle read FInputPipe;
+    property OutputPipe: THandle read FOutputPipe;
+    property ErrorPipe: THandle read FErrorPipe;
+  end;
+
 const
   {$ifdef UNIX}
   POLL_READ = POLLIN;
@@ -64,6 +88,21 @@ procedure WhenStopped(Call: TProcedure);
 { Ends the program with this text after so many seconds. 0 calls it off. }
 procedure EndAfter(Seconds: Integer; const Text: string);
 
+{ For other programs. A Handle is the end of a pipe that belongs to this program. }
+
+{ Writing to somebody who has gone must not end this program. }
+procedure IgnoreBrokenPipes;
+{ How many bytes there were, 0 for none at the moment, and -1 when no more will come }
+function ReadPipe(Handle: THandle; out Data; Count: Integer): Integer;
+{ How many bytes went in, 0 when the pipe is full, and -1 when nobody reads it any more }
+function WritePipe(Handle: THandle; const Data; Count: Integer): Integer;
+{ Until one of the pipes can go on, or for so many milliseconds. The handle -1 does not count. }
+procedure WaitForPipes(const Readers: array of THandle; Writer: THandle; Milliseconds: Integer);
+{ ExitCode is 128 and the number of the signal when a signal has ended the program. }
+function ProgramHasEnded(Handle: THandle; out ExitCode: Integer): Boolean;
+{ Asks it to end, or ends it with Force. Windows only knows the second way. }
+procedure EndProgram(Handle: THandle; Force: Boolean);
+
 { For the server }
 
 { Waits for so many milliseconds }
@@ -80,18 +119,50 @@ implementation
 
 {$ifdef UNIX}
 uses
-  Unix, Sockets, NetDb;
+  {$ifdef LINUX}Syscall, {$endif}Unix, Sockets, NetDb;
 
 const
   FD_CLOEXEC = 1;
+  F_DUPFD = 0;
 {$else}
 uses
-  Windows, WinSock2, lws2tcpip;
+  Windows, WinSock2, lws2tcpip, Process, ProcessUnicode;
 {$endif}
 
 var
   StopCall: TProcedure = nil;
   EndText: string;
+
+{ The variables of this program with the changes }
+function NewEnvironment(const Env, Hidden: TStringArray): TStringArray;
+var
+  Line, Name: string;
+  Changed: Boolean;
+  I, J: Integer;
+
+  function SameName(const Other: string): Boolean;
+  begin
+    Result := {$ifdef UNIX}Name = Other{$else}SameText(Name, Other){$endif};
+  end;
+
+begin
+  Result := nil;
+  for I := 1 to GetEnvironmentVariableCount do
+  begin
+    Line := {$ifdef WINDOWS}UTF8Encode{$endif}(GetEnvironmentString(I));
+    { A name on Windows can begin with "=". }
+    Name := Copy(Line, 1, Pos('=', Copy(Line, 2, MaxInt)));
+    Changed := False;
+    for J := 0 to High(Hidden) do
+      Changed := Changed or SameName(Hidden[J]);
+    for J := 0 to Length(Env) div 2 - 1 do
+      Changed := Changed or SameName(Env[J * 2]);
+    if not Changed then
+      Result := Concat(Result, [Line]);
+  end;
+  for I := 0 to Length(Env) div 2 - 1 do
+    Result := Concat(Result, [Env[I * 2] + '=' + Env[I * 2 + 1]]);
+end;
 
 {$ifdef UNIX}
 
@@ -200,6 +271,231 @@ begin
   fpSignal(SIGALRM, TooLong);
   if Seconds > 0 then
     fpAlarm(Seconds);
+end;
+
+procedure IgnoreBrokenPipes;
+begin
+  fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+end;
+
+procedure MakePipeQuick(Handle: THandle);
+begin
+  fpFcntl(Handle, F_SETFL, fpFcntl(Handle, F_GETFL) or O_NONBLOCK);
+end;
+
+function ReadPipe(Handle: THandle; out Data; Count: Integer): Integer;
+begin
+  repeat
+    Result := fpRead(Handle, @Data, Count);
+  until (Result >= 0) or (fpGetErrno <> ESysEINTR);
+  if Result = 0 then
+    Result := -1
+  else if (Result < 0) and (fpGetErrno = ESysEAGAIN) then
+    Result := 0;
+end;
+
+function WritePipe(Handle: THandle; const Data; Count: Integer): Integer;
+begin
+  repeat
+    Result := fpWrite(Handle, @Data, Count);
+  until (Result >= 0) or (fpGetErrno <> ESysEINTR);
+  if (Result < 0) and (fpGetErrno = ESysEAGAIN) then
+    Result := 0;
+end;
+
+procedure WaitForPipes(const Readers: array of THandle; Writer: THandle; Milliseconds: Integer);
+var
+  Items: array[0..7] of TPollItem;
+  Handle: THandle;
+  Count: Integer;
+begin
+  Count := 0;
+  for Handle in Readers do
+    if Handle <> THandle(-1) then
+    begin
+      Items[Count].fd := Handle;
+      Items[Count].events := POLL_READ;
+      Inc(Count);
+    end;
+  if Writer <> THandle(-1) then
+  begin
+    Items[Count].fd := Writer;
+    Items[Count].events := POLL_WRITE;
+    Inc(Count);
+  end;
+  fpPoll(@Items[0], Count, Milliseconds);
+end;
+
+function ProgramHasEnded(Handle: THandle; out ExitCode: Integer): Boolean;
+var
+  Status: cint;
+  Found: TPid;
+begin
+  Status := 0;
+  repeat
+    Found := fpWaitPid(Handle, @Status, WNOHANG);
+  until (Found >= 0) or (fpGetErrno <> ESysEINTR);
+  Result := Found <> 0;
+  if Found < 0 then
+    { Somebody else has asked first, and the code is lost. }
+    ExitCode := -1
+  else if wifexited(Status) then
+    ExitCode := wexitstatus(Status)
+  else
+    ExitCode := 128 + wtermsig(Status);
+end;
+
+procedure EndProgram(Handle: THandle; Force: Boolean);
+begin
+  if Force then
+    fpKill(Handle, SIGKILL)
+  else
+    fpKill(Handle, SIGTERM);
+end;
+
+type
+  { What a new program gets. The new process must not ask for memory, so all of it is made before. }
+  TLaunch = record
+    Parts, Variables: array of PChar;
+    Directory: PChar;
+    { Ends of pipes: what the program reads, writes, and writes for errors, and where the reason
+      goes when it cannot start }
+    Files: array[0..3] of cint;
+  end;
+
+{ A pipe whose ends are above those that the program will have }
+procedure MakePipe(out ReadEnd, WriteEnd: cint);
+var
+  Pair: TFilDes;
+  I, High: cint;
+begin
+  if fpPipe(Pair) <> 0 then RaiseLastOSError;
+  for I := 0 to 1 do
+    if Pair[I] < 4 then
+    begin
+      High := fpFcntl(Pair[I], F_DUPFD, 4);
+      fpClose(Pair[I]);
+      Pair[I] := High;
+    end;
+  for I := 0 to 1 do
+    fpFcntl(Pair[I], F_SETFD, FD_CLOEXEC);
+  ReadEnd := Pair[0];
+  WriteEnd := Pair[1];
+end;
+
+{ In the new process. Only calls of the system are safe here, because another thread may have held a
+  lock at the moment of the fork. }
+procedure Become(const Launch: TLaunch);
+var
+  I, Reason: cint;
+  Signals: TSigSet;
+begin
+  for I := 0 to 3 do
+    fpDup2(Launch.Files[I], I);
+  fpFcntl(3, F_SETFD, FD_CLOEXEC);
+  { The other files belong to this program. One of them could be the pipe of somebody else, who would
+    wait for its end. }
+  {$ifdef LINUX}
+  { close_range, since Linux 5.9 }
+  if do_syscall(436, 4, TSysParam(High(Cardinal)), 0) <> 0 then
+  {$endif}
+    for I := 4 to 4095 do
+      fpClose(I);
+  fpSignal(SIGPIPE, SignalHandler(SIG_DFL));
+  fpSigEmptySet(Signals);
+  fpSigProcMask(SIG_SETMASK, @Signals, nil);
+  if fpChDir(Launch.Directory) = 0 then
+    fpExecve(Launch.Parts[0], @Launch.Parts[0], @Launch.Variables[0]);
+  Reason := fpGetErrno;
+  fpWrite(3, @Reason, SizeOf(Reason));
+  fpExit(127);
+end;
+
+constructor TOtherProgram.Create(const Command: TStringArray; const Directory: string; const Env,
+  Hidden: TStringArray);
+var
+  Launch: TLaunch;
+  Lines: TStringArray;
+  Line: string;
+  I: Integer;
+  Ends: array[0..3] of cint;
+  Reason: cint;
+  Found: TPid;
+begin
+  inherited Create;
+  SetLength(Launch.Parts, Length(Command) + 1);
+  for I := 0 to High(Command) do
+    Launch.Parts[I] := PChar(Command[I]);
+  Lines := NewEnvironment(Env, Hidden);
+  SetLength(Launch.Variables, Length(Lines) + 1);
+  for I := 0 to High(Lines) do
+    Launch.Variables[I] := PChar(Lines[I]);
+  Line := Directory;
+  Launch.Directory := PChar(Line);
+  for I := 0 to 3 do
+  begin
+    Ends[I] := -1;
+    Launch.Files[I] := -1;
+  end;
+  try
+    MakePipe(Launch.Files[0], Ends[0]);
+    for I := 1 to 3 do
+      MakePipe(Ends[I], Launch.Files[I]);
+    Found := fpFork;
+    if Found = 0 then
+      Become(Launch);
+    if Found < 0 then RaiseLastOSError;
+    for I := 0 to 3 do
+    begin
+      fpClose(Launch.Files[I]);
+      Launch.Files[I] := -1;
+    end;
+    { It closes when the other program has begun. }
+    repeat
+      I := fpRead(Ends[3], @Reason, SizeOf(Reason));
+    until (I >= 0) or (fpGetErrno <> ESysEINTR);
+    if I = SizeOf(Reason) then
+    begin
+      fpWaitPid(Found, nil, 0);
+      raise Exception.Create(SysErrorMessage(Reason));
+    end;
+    fpClose(Ends[3]);
+    Ends[3] := -1;
+  except
+    for I := 0 to 3 do
+    begin
+      if Ends[I] >= 0 then
+        fpClose(Ends[I]);
+      if Launch.Files[I] >= 0 then
+        fpClose(Launch.Files[I]);
+    end;
+    raise;
+  end;
+  FHandle := Found;
+  FId := Found;
+  FInputPipe := Ends[0];
+  FOutputPipe := Ends[1];
+  FErrorPipe := Ends[2];
+  for I := 0 to 2 do
+    MakePipeQuick(Ends[I]);
+end;
+
+destructor TOtherProgram.Destroy;
+begin
+  if FHandle <> 0 then
+  begin
+    CloseInput;
+    fpClose(FOutputPipe);
+    fpClose(FErrorPipe);
+  end;
+  inherited Destroy;
+end;
+
+procedure TOtherProgram.CloseInput;
+begin
+  if FInputPipe <> THandle(-1) then
+    fpClose(FInputPipe);
+  FInputPipe := THandle(-1);
 end;
 
 function PollSockets(Items: PPollItem; Count, Timeout: Integer): Integer;
@@ -472,6 +768,142 @@ begin
   { 8: only once }
   if not CreateTimerQueueTimer(Timer, 0, @TooLong, nil, DWORD(Seconds) * 1000, 0, 8) then
     Timer := 0;
+end;
+
+{ One line, from which a program in C gets the same parts again }
+function CommandLine(const Command: TStringArray): string;
+var
+  Part: string;
+  C: Char;
+  Slashes: Integer;
+begin
+  Result := '';
+  for Part in Command do
+  begin
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + '"';
+    Slashes := 0;
+    for C in Part do
+    begin
+      { Backslashes only mean something before a quote. }
+      if C = '"' then
+        Result := Result + StringOfChar('\', Slashes + 1);
+      if C = '\' then
+        Inc(Slashes)
+      else
+        Slashes := 0;
+      Result := Result + C;
+    end;
+    Result := Result + StringOfChar('\', Slashes) + '"';
+  end;
+end;
+
+procedure IgnoreBrokenPipes;
+begin
+end;
+
+procedure MakePipeQuick(Handle: THandle);
+var
+  Mode: DWORD;
+begin
+  Mode := PIPE_NOWAIT;
+  SetNamedPipeHandleState(Handle, Mode, nil, nil);
+end;
+
+function ReadPipe(Handle: THandle; out Data; Count: Integer): Integer;
+var
+  Waiting: DWORD;
+begin
+  if not PeekNamedPipe(Handle, nil, 0, nil, @Waiting, nil) then Exit(-1);
+  if Waiting = 0 then Exit(0);
+  if Waiting < DWORD(Count) then
+    Count := Waiting;
+  Result := FileRead(Handle, Data, Count);
+  if Result = 0 then
+    Result := -1;
+end;
+
+function WritePipe(Handle: THandle; const Data; Count: Integer): Integer;
+var
+  Written: DWORD;
+begin
+  { A full pipe takes nothing at all when not everything fits. }
+  if Count > 512 then
+    Count := 512;
+  Written := 0;
+  if WriteFile(Handle, Data, Count, Written, nil) then
+    Result := Written
+  else
+    Result := -1;
+end;
+
+procedure WaitForPipes(const Readers: array of THandle; Writer: THandle; Milliseconds: Integer);
+var
+  Handle: THandle;
+  Waiting: DWORD;
+  Start: QWord;
+begin
+  { Windows cannot wait for such pipes. }
+  Start := GetTickCount64;
+  repeat
+    for Handle in Readers do
+      if (Handle <> THandle(-1)) and (not PeekNamedPipe(Handle, nil, 0, nil, @Waiting, nil) or
+        (Waiting > 0)) then Exit;
+    Sleep(5);
+  until (Writer <> THandle(-1)) or (GetTickCount64 - Start >= QWord(Milliseconds));
+end;
+
+function ProgramHasEnded(Handle: THandle; out ExitCode: Integer): Boolean;
+var
+  Code: DWORD;
+begin
+  Result := WaitForSingleObject(Handle, 0) <> WAIT_TIMEOUT;
+  Code := 0;
+  if Result then
+    GetExitCodeProcess(Handle, Code);
+  ExitCode := Integer(Code);
+end;
+
+procedure EndProgram(Handle: THandle; Force: Boolean);
+begin
+  TerminateProcess(Handle, 1);
+end;
+
+constructor TOtherProgram.Create(const Command: TStringArray; const Directory: string; const Env,
+  Hidden: TStringArray);
+var
+  Child: TProcess;
+  Line: string;
+begin
+  inherited Create;
+  Child := TProcess.Create(nil);
+  FProcess := Child;
+  Child.ApplicationName := UTF8Decode(Command[0]);
+  Child.CommandLine := UTF8Decode(CommandLine(Command));
+  Child.CurrentDirectory := UTF8Decode(Directory);
+  for Line in NewEnvironment(Env, Hidden) do
+    Child.Environment.Add(UTF8Decode(Line));
+  Child.PipeBufferSize := 65536;
+  Child.Options := [poUsePipes, poNoConsole];
+  Child.Execute;
+  FHandle := Child.Handle;
+  FId := Child.ProcessID;
+  FInputPipe := Child.Input.Handle;
+  FOutputPipe := Child.Output.Handle;
+  FErrorPipe := Child.Stderr.Handle;
+  MakePipeQuick(FInputPipe);
+end;
+
+destructor TOtherProgram.Destroy;
+begin
+  FProcess.Free;
+  inherited Destroy;
+end;
+
+procedure TOtherProgram.CloseInput;
+begin
+  TProcess(FProcess).CloseInput;
 end;
 
 function PollSockets(Items: PPollItem; Count, Timeout: Integer): Integer;
