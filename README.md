@@ -12,7 +12,7 @@ Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레�
 
 ## 설치
 
-Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL, MongoDB 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다. 64비트 윈도우즈용 실행 파일은 macOS나 Linux에서 컴파일합니다([윈도우즈](docs/windows.md)).
+Free Pascal 3.2.4가 필요합니다. SQLite, MySQL, PostgreSQL, MongoDB 가운데 쓰려는 것의 클라이언트 라이브러리가 있어야 합니다. 메일을 SMTP로 보내거나 다른 서버에 요청하거나 S3를 쓰려면 libcurl도, 다른 서버의 계정으로 로그인하려면 OpenSSL도 필요합니다. macOS에는 SQLite와 libcurl이 들어 있습니다. 64비트 윈도우즈용 실행 파일은 macOS나 Linux에서 컴파일합니다([윈도우즈](docs/windows.md)).
 
 저장소를 받아 예제 `Notes`를 빌드합니다.
 
@@ -66,7 +66,7 @@ Result := View('posts.index', ['posts', Posts]);
 | --- | --- |
 | 내 프로젝트를 처음부터 만들기 | [새 프로젝트 만들기](docs/getting-started.md) |
 | 주소를 정하고 요청에 답하기 | [라우트와 컨트롤러](docs/routing.md), [입력 검사](docs/validation.md) |
-| 로그인과 권한 | [로그인과 권한](docs/auth.md) |
+| 로그인과 권한 | [로그인과 권한](docs/auth.md), [다른 서버의 계정으로 로그인](docs/oidc.md) |
 | 화면 만들기 | [뷰](docs/views.md), [여러 언어](docs/localization.md) |
 | JavaScript 없이 움직이는 화면 만들기 | [Livewire](docs/livewire.md) |
 | CSS와 JavaScript를 Vite로 묶기 | [CSS와 JavaScript](docs/assets.md) |
@@ -96,6 +96,8 @@ tests/run.sh
 
 * 다음 버전
     * 추가: MongoDB
+    * 추가: 다른 서버의 계정으로 로그인(OpenID Connect), 서명된 토큰(JWT) 확인
+    * 추가: HTTP 요청마다 인증 기관 파일과 응답의 최대 크기를 정하기
 * 0.2.3
     * 추가: 64비트 윈도우즈
 * 0.2.1

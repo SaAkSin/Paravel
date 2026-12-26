@@ -42,9 +42,9 @@
 | `LOG_CHANNEL` | `single` | `single`, `daily`, `stderr`, `null`. 쉼표로 이을 수 있음 |
 | `LOG_LEVEL`, `LOG_DAILY_DAYS` | `debug`, `14` | 적을 가장 낮은 단계, `daily`가 두는 날 수 |
 
-메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에, `BROADCAST_`로 시작하는 이름은 [실시간 방송](realtime.md#설정)에, `SLACK_`은 [알림](notifications.md#길)에, `AI_`는 [AI](ai.md#설정)에 있습니다.
+메일의 이름은 [메일](mail.md#보내는-곳)에, S3의 이름은 [파일 저장소](storage.md#s3)에, `BROADCAST_`로 시작하는 이름은 [실시간 방송](realtime.md#설정)에, `SLACK_`은 [알림](notifications.md#길)에, `OIDC_`는 [다른 서버의 계정으로 로그인](oidc.md#설정)에, `AI_`는 [AI](ai.md#설정)에 있습니다.
 
-환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBMONGOC`, `PARAVEL_LIBCURL`은 MySQL, PostgreSQL, MongoDB, libcurl의 라이브러리 파일입니다. 윈도우즈에서는 [DLL](windows.md#dll)의 경로입니다.
+환경 변수로만 정하는 것도 있습니다. `PARAVEL_BASE_PATH`는 프로젝트 폴더이고, `PARAVEL_LIBMYSQL`, `PARAVEL_LIBPQ`, `PARAVEL_LIBMONGOC`, `PARAVEL_LIBCURL`, `PARAVEL_LIBCRYPTO`는 MySQL, PostgreSQL, MongoDB, libcurl, OpenSSL의 라이브러리 파일입니다. 윈도우즈에서는 [DLL](windows.md#dll)의 경로입니다.
 
 ### 다른 사이트의 요청
 

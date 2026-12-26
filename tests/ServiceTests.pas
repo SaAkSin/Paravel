@@ -297,6 +297,14 @@ begin
     except
       on E: EHttpConnection do Check(True, 'too slow');
     end;
+    Answer := Http.Get(Base + '/a');
+    CheckEquals(Answer.Body, Http.MaxSize(Length(Answer.Body)).Get(Base + '/a').Body, 'short enough');
+    try
+      Http.MaxSize(Length(Answer.Body) - 1).Get(Base + '/a');
+      Check(False, 'too long');
+    except
+      on E: EHttpConnection do CheckHas('longer', E.Message, 'too long');
+    end;
   finally
     Server.Stop;
     Thread.WaitFor;

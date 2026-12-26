@@ -30,7 +30,8 @@ uses
   SysUtils, Paravel.Support;
 
 type
-  { There was no answer: no such server, no connection, a wrong certificate or no time left }
+  { There was no answer: no such server, no connection, a wrong certificate or no time left.
+    Or it was longer than MaxSize. }
   EHttpConnection = class(EParavel);
 
   { From Throw }
@@ -92,8 +93,14 @@ type
       Retry ends with the first part. Timeout is then how long nothing may come. }
     function Receive(Receiver: THttpReceiver): IHttpRequest;
     function WithoutRedirecting: IHttpRequest;
+    { The server needs a certificate of an authority in this file, in the format PEM. Those of
+      the system do not count then. }
+    function WithCertificates(const FileName: string): IHttpRequest;
     { Only for a server of your own while you develop }
     function WithoutVerifying: IHttpRequest;
+    { A longer body is not read to its end and raises EHttpConnection. What Receive gets does
+      not count. }
+    function MaxSize(Bytes: Int64): IHttpRequest;
     function Get(const Url: string): IHttpResponse; overload;
     function Get(const Url: string; const Query: array of TData): IHttpResponse; overload;
     function Head(const Url: string): IHttpResponse;
@@ -125,6 +132,8 @@ type
     class function Timeout(Seconds: Double): IHttpRequest; static;
     class function Retry(Times: Integer; Milliseconds: Integer = 0): IHttpRequest; static;
     class function Receive(Receiver: THttpReceiver): IHttpRequest; static;
+    class function WithCertificates(const FileName: string): IHttpRequest; static;
+    class function MaxSize(Bytes: Int64): IHttpRequest; static;
     class function Get(const Url: string): IHttpResponse; overload; static;
     class function Get(const Url: string; const Query: array of TData): IHttpResponse; overload;
       static;
@@ -177,7 +186,9 @@ type
 
   THttpRequest = class(TInterfacedObject, IHttpRequest)
   private
-    FBase, FBody, FBodyType: string;
+    FBase, FBody, FBodyType, FCertificates: string;
+    { 0 without a limit }
+    FMaxSize: Int64;
     { Names and values in turn }
     FHeaders: TStringArray;
     FQuery: TData;
@@ -213,7 +224,9 @@ type
     function Retry(Times, Milliseconds: Integer): IHttpRequest;
     function Receive(Receiver: THttpReceiver): IHttpRequest;
     function WithoutRedirecting: IHttpRequest;
+    function WithCertificates(const FileName: string): IHttpRequest;
     function WithoutVerifying: IHttpRequest;
+    function MaxSize(Bytes: Int64): IHttpRequest;
     function Get(const Url: string): IHttpResponse; overload;
     function Get(const Url: string; const Query: array of TData): IHttpResponse; overload;
     function Head(const Url: string): IHttpResponse;
@@ -236,6 +249,8 @@ type
     Answer: THttpResponse;
     { The receiver does not want more }
     Ended: Boolean;
+    { The body is longer than MaxSize }
+    TooLong: Boolean;
     Error: TObject;
   end;
   PReceiving = ^TReceiving;
@@ -502,9 +517,21 @@ begin
   Result := Self;
 end;
 
+function THttpRequest.WithCertificates(const FileName: string): IHttpRequest;
+begin
+  FCertificates := FileName;
+  Result := Self;
+end;
+
 function THttpRequest.WithoutVerifying: IHttpRequest;
 begin
   FVerify := False;
+  Result := Self;
+end;
+
+function THttpRequest.MaxSize(Bytes: Int64): IHttpRequest;
+begin
+  FMaxSize := Bytes;
   Result := Self;
 end;
 
@@ -626,9 +653,15 @@ begin
   with PReceiving(Target)^ do
   begin
     Status := 0;
-    curl_easy_getinfo(Handle, CURLINFO_RESPONSE_CODE, Pointer(@Status));
+    if Assigned(Request.FReceiver) then
+      curl_easy_getinfo(Handle, CURLINFO_RESPONSE_CODE, Pointer(@Status));
     if (Status < 200) or (Status > 299) then
+    begin
+      TooLong := (Request.FMaxSize > 0) and
+        (Length(Answer.FBody) + Int64(Size * Count) > Request.FMaxSize);
+      if TooLong then Exit(0);
       Exit(CurlAppend(Data, Size, Count, @Answer.FBody));
+    end;
     Result := Size * Count;
     if Result = 0 then Exit;
     try
@@ -667,6 +700,11 @@ var
     curl_easy_setopt(Handle, Option, PAnsiChar(Value));
   end;
 
+  procedure RaiseTooLong;
+  begin
+    raise EHttpConnection.CreateFmt('The answer of %s is longer than %d bytes.', [Url, FMaxSize]);
+  end;
+
 begin
   Answer := THttpResponse.Create;
   Result := Answer;
@@ -678,7 +716,12 @@ begin
     Answer.FStatus := Fake.Status;
     Answer.FBody := Fake.Body;
     Answer.FHeaders := 'Content-Type: ' + Fake.ContentType;
-    if not Assigned(FReceiver) or not Answer.Successful then Exit;
+    if not Assigned(FReceiver) or not Answer.Successful then
+    begin
+      if (FMaxSize > 0) and (Length(Fake.Body) > FMaxSize) then
+        RaiseTooLong;
+      Exit;
+    end;
     { Small parts, so that a test finds a receiver that expects whole lines }
     I := 1;
     while (I <= Length(Fake.Body)) and FReceiver(Copy(Fake.Body, I, 50)) do
@@ -720,7 +763,14 @@ begin
       Number(CURLOPT_SSL_VERIFYPEER, 0);
       Number(CURLOPT_SSL_VERIFYHOST, 0);
     end;
-    ChooseCertificates(Handle);
+    if FCertificates <> '' then
+    begin
+      Text(CURLOPT_CAINFO, FCertificates);
+      { Otherwise the directory of the system counts as well. }
+      curl_easy_setopt(Handle, CURLOPT_CAPATH, Pointer(nil));
+    end
+    else
+      ChooseCertificates(Handle);
     { All kinds of compression that the library knows }
     Text(CURLOPT_ACCEPT_ENCODING, '');
     Text(CURLOPT_USERAGENT, 'Paravel');
@@ -750,21 +800,15 @@ begin
       List := curl_slist_append(List, PAnsiChar(Line));
     end;
     curl_easy_setopt(Handle, CURLOPT_HTTPHEADER, List);
-    if Assigned(FReceiver) then
-    begin
-      curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlReceive));
-      curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Receiving));
-    end
-    else
-    begin
-      curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlAppend));
-      curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Answer.FBody));
-    end;
+    curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, Pointer(@CurlReceive));
+    curl_easy_setopt(Handle, CURLOPT_WRITEDATA, Pointer(@Receiving));
     curl_easy_setopt(Handle, CURLOPT_HEADERFUNCTION, Pointer(@CurlAppend));
     curl_easy_setopt(Handle, CURLOPT_HEADERDATA, Pointer(@Headers));
     Code := curl_easy_perform(Handle);
     if Receiving.Error <> nil then
       raise Receiving.Error;
+    if Receiving.TooLong then
+      RaiseTooLong;
     if (Code <> 0) and not Receiving.Ended then
     begin
       Line := string(PAnsiChar(@Problem));
@@ -939,6 +983,16 @@ end;
 class function Http.Retry(Times, Milliseconds: Integer): IHttpRequest;
 begin
   Result := Request.Retry(Times, Milliseconds);
+end;
+
+class function Http.WithCertificates(const FileName: string): IHttpRequest;
+begin
+  Result := Request.WithCertificates(FileName);
+end;
+
+class function Http.MaxSize(Bytes: Int64): IHttpRequest;
+begin
+  Result := Request.MaxSize(Bytes);
 end;
 
 class function Http.Receive(Receiver: THttpReceiver): IHttpRequest;
