@@ -21,10 +21,25 @@ MongoDB의 C 드라이버가 있어야 합니다. 처음 쓸 때 읽습니다.
 | --- | --- |
 | macOS | `brew install mongo-c-driver` |
 | Debian, Ubuntu | `libmongoc2-2`, 없는 버전에서는 `libmongoc-1.0-0`(우분투 24.04는 `libmongoc-1.0-0t64`) |
+| Amazon Linux 2023처럼 패키지가 없는 리눅스 | [직접 만들기](#패키지가-없는-리눅스) |
 | 윈도우즈 | `mongoc2.dll`과 `bson2.dll`을 실행 파일 옆에 |
 
 - 리눅스에서는 실행 파일 옆의 `libmongoc2.so.2`를 먼저 찾습니다. 다른 위치는 환경 변수 `PARAVEL_LIBMONGOC`에 적습니다.
 - MongoDB 9.0은 드라이버 2.5부터 모두 지원합니다. 오래된 드라이버는 [지원하는 서버의 표](https://www.mongodb.com/docs/languages/c/c-driver/current/compatibility)를 확인하세요.
+
+### 패키지가 없는 리눅스
+
+`scripts/build-mongoc.sh`가 드라이버의 소스를 받아 체크섬을 확인하고 폴더에 라이브러리 두 개를 만듭니다. 서버에서 실행하거나, 같은 배포판의 컨테이너에서 만들어 서버로 옮깁니다. Amazon Linux 2023에서는 이렇게 합니다.
+
+```sh
+sudo dnf install -y tar gzip gcc gcc-c++ make cmake openssl-devel
+curl -fsSLO https://raw.githubusercontent.com/saaksin/paravel/main/scripts/build-mongoc.sh
+sudo sh build-mongoc.sh /usr/local/lib/mongoc
+echo /usr/local/lib/mongoc | sudo tee /etc/ld.so.conf.d/mongoc.conf
+sudo ldconfig
+```
+
+압축(snappy, zstd), Kerberos, AWS IAM 로그인, 필드 암호화는 넣지 않습니다. 비밀번호 로그인, TLS, `mongodb+srv` 주소는 됩니다.
 
 ## 문서 찾기
 
