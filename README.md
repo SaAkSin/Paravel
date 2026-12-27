@@ -97,6 +97,8 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 0.6.1
+    * 고침: CSS 같은 정적 파일을 같은 연결로 이어서 받으면 파일마다 약 40ms씩 늦어지던 문제
 * 0.6.0
     * 변경: lNet을 패키지 [arti-lnet](https://github.com/SaAkSin/arti-lnet)에서 가져옴. `arti`가 함께 받아 옵니다
     * 추가: 웹서버가 리눅스에서는 epoll, macOS에서는 kqueue, 윈도우즈에서는 AFD와 IOCP로 기다림
