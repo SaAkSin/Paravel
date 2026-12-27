@@ -48,6 +48,20 @@ for NAME in Notes Todos; do
   "examples/$NAME/bin/$NAME" route:list
 done
 
+# A key in the environment goes before .env, so none is written there.
+KEYS=$PWD/$OUT/keys
+mkdir -p "$KEYS"
+: > "$KEYS/.env"
+if APP_KEY=elsewhere PARAVEL_BASE_PATH="$KEYS" examples/Notes/bin/Notes key:generate --force > "$OUT/key.txt" 2>&1; then
+  echo "A key was written that nothing reads." >&2
+  exit 1
+fi
+grep -q 'APP_KEY comes from the environment' "$OUT/key.txt"
+[ ! -s "$KEYS/.env" ]
+APP_KEY=elsewhere PARAVEL_BASE_PATH="$KEYS" examples/Notes/bin/Notes key:generate --show | grep -q '^base64:'
+PARAVEL_BASE_PATH="$KEYS" examples/Notes/bin/Notes key:generate
+grep -q '^APP_KEY=base64:' "$KEYS/.env"
+
 # A short load test, once with a server of its own and once with a limit that nothing can keep
 NOTES=examples/Notes/bin/Notes
 export "DB_DATABASE=$PWD/$OUT/Notes.sqlite"

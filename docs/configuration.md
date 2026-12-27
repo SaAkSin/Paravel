@@ -71,7 +71,7 @@
 | `migrate:status` | 마이그레이션의 실행 여부 |
 | `db:seed` | 시더 실행 |
 | `route:list --json` | 모든 라우트 |
-| `key:generate --show` | `.env`에 새 `APP_KEY` 쓰기. `--show`는 보여 주기만 |
+| `key:generate --show` | `.env`에 새 `APP_KEY` 쓰기. `--show`는 보여 주기만. 환경 변수에 `APP_KEY`가 있으면 쓰지 않고 알려 줍니다 |
 | `down --secret=비밀 --retry=60`, `up` | [점검 모드](#점검-모드) 시작과 끝 |
 | `storage:link` | `public/storage`를 `storage/app/public`으로 연결 |
 | `session:clear` | 모든 세션 지우기 |
@@ -92,7 +92,7 @@
 | `cache:clear`, `cache:prune` | 캐시를 모두, 또는 지난 것만 지우기 |
 | `tokens:prune --hours=24` | 지난 토큰 지우기 |
 | `mcp:start 이름` | [MCP](mcp.md#표준-입출력으로-답하기) 서버로 표준 입출력에 답하기 |
-| `broadcast:key` | `.env`에 [실시간 방송](realtime.md#실시간-방송)의 키 쓰기 |
+| `broadcast:key` | `.env`에 [실시간 방송](realtime.md#실시간-방송)의 키 쓰기. 환경 변수에 있으면 쓰지 않고 알려 줍니다 |
 
 `APP_ENV`가 `production`이면 데이터베이스를 바꾸는 명령에 `--force`를 붙여야 합니다. `migrate:fresh`는 자료를 모두 지웁니다.
 

@@ -59,6 +59,9 @@ function HasOption(const Args: TStringArray; const Name: string): Boolean;
 procedure Say(const Text: string);
 { Writes a line of the file .env, in the place of an older one with this name }
 procedure WriteEnv(const Name, Value: string);
+{ Raises when one of them is in the environment. That goes before .env, so a line there would
+  change nothing. }
+procedure NeedEnvFile(const Names: array of string);
 { Finds the directory of the project: the one with resources/views or .env }
 procedure FindBase;
 { The same as Logger.Write of Paravel.Logging }
@@ -783,6 +786,16 @@ begin
   end;
 end;
 
+procedure NeedEnvFile(const Names: array of string);
+var
+  Name: string;
+begin
+  for Name in Names do
+    if EnvironmentValue(Name) <> '' then
+      raise EParavel.CreateFmt('%s comes from the environment of the program, which goes before .env. ' +
+        'Change it where it is set, such as in the deployment diagram of Arti Studio.', [Name]);
+end;
+
 procedure KeyGenerate(const Args: TStringArray);
 var
   Key: string;
@@ -793,6 +806,7 @@ begin
     Say(Key);
     Exit;
   end;
+  NeedEnvFile(['APP_KEY']);
   { Everything that was encrypted with the old key would be lost. }
   if (Env('APP_KEY') <> '') and not HasOption(Args, 'force') then
     raise EParavel.Create('.env has an APP_KEY already. What was encrypted with it cannot be ' +

@@ -177,7 +177,8 @@ function KeyOf(const Name: string): string;
 begin
   Result := Env(Name);
   if Result = '' then
-    raise EParavel.CreateFmt('.env has no %s. The command broadcast:key writes one.', [Name]);
+    raise EParavel.CreateFmt('There is no %s, neither in the environment nor in .env. ' +
+      'The command broadcast:key writes one into .env.', [Name]);
 end;
 
 function Signature(const Text: string): string;
@@ -809,6 +810,7 @@ end;
 
 procedure MakeKeys(const Args: TStringArray);
 begin
+  NeedEnvFile(['BROADCAST_CONNECTION', 'BROADCAST_APP_ID', 'BROADCAST_APP_KEY', 'BROADCAST_APP_SECRET']);
   if (Env('BROADCAST_APP_SECRET') <> '') and not HasOption(Args, 'force') then
     raise EParavel.Create('.env has the keys already. Add --force to replace them.');
   WriteEnv('BROADCAST_CONNECTION', 'server');
