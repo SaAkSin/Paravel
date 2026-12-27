@@ -508,7 +508,8 @@ var
 begin
   Text := Env('APP_KEY');
   if Text = '' then
-    raise EParavel.Create('There is no APP_KEY in .env. The command key:generate writes one.');
+    raise EParavel.Create('There is no APP_KEY, neither in the environment nor in .env. ' +
+      'The command key:generate writes one into .env.');
   if StartsWith('base64:', Text) then
   begin
     Result := FromBase64(Copy(Text, 8, MaxInt));
