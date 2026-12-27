@@ -2,7 +2,7 @@
 
 [문서 목록](README.md)
 
-아띠 스튜디오 없이 Free Pascal만으로 프로젝트를 만드는 방법입니다. 가장 작은 예제는 `examples/Notes`이고, 복사해서 시작해도 됩니다.
+아띠 파스칼 스튜디오 없이 Free Pascal만으로 프로젝트를 만드는 방법입니다. 가장 작은 예제는 `examples/Notes`이고, 복사해서 시작해도 됩니다.
 
 ## 폴더 구조
 
@@ -58,7 +58,7 @@ fpc -Mdelphi -Fcutf8 -Fu/path/to/Paravel/src -Fu/path/to/Paravel/vendor/arti-lne
   -Fi/path/to/Paravel/vendor/arti-lnet/src Notes.dpr
 ```
 
-아띠 스튜디오의 명령 `arti`를 쓰면 저장소를 직접 받지 않아도 됩니다. 프로젝트 폴더에서 실행하면 Paravel의 버전을 `arti.json`과 `arti.lock`에 고정하고, 검색 경로를 `arti.cfg`에 적습니다([패키지 설치](https://github.com/SaAkSin/arti-studio/blob/main/docs/arti.md)).
+아띠 파스칼 스튜디오의 명령 `arti`를 쓰면 저장소를 직접 받지 않아도 됩니다. 프로젝트 폴더에서 실행하면 Paravel의 버전을 `arti.json`과 `arti.lock`에 고정하고, 검색 경로를 `arti.cfg`에 적습니다([패키지 설치](https://github.com/SaAkSin/arti-studio/blob/main/docs/arti.md)).
 
 ```sh
 arti add saaksin/paravel

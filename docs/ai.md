@@ -25,7 +25,7 @@ AI_MODEL=gemini-4-argon
 GEMINI_API_KEY=...
 ```
 
-에이전트마다 다르게 하려면 `Provider`와 `Model`을 바꿉니다. `AI_MODEL`은 `AI_PROVIDER`의 회사에만 쓰므로, 다른 회사를 고른 에이전트는 그 회사의 기본 모델을 씁니다. Arti Studio에서는 마인드맵의 **AI**에서 고릅니다.
+에이전트마다 다르게 하려면 `Provider`와 `Model`을 바꿉니다. `AI_MODEL`은 `AI_PROVIDER`의 회사에만 쓰므로, 다른 회사를 고른 에이전트는 그 회사의 기본 모델을 씁니다. Arti Pascal Studio에서는 마인드맵의 **AI**에서 고릅니다.
 
 ## 에이전트
 

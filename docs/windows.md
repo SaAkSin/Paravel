@@ -8,9 +8,9 @@
 
 ## 컴파일
 
-아띠 스튜디오에서는 **Project > Target Platform**에서 Windows 64-bit를 고릅니다. 컴파일러는 처음 한 번 IDE가 만듭니다([윈도우즈 타겟](https://github.com/SaAkSin/arti-studio/blob/main/docs/windows.md)).
+아띠 파스칼 스튜디오에서는 **Project > Target Platform**에서 Windows 64-bit를 고릅니다. 컴파일러는 처음 한 번 IDE가 만듭니다([윈도우즈 타겟](https://github.com/SaAkSin/arti-studio/blob/main/docs/windows.md)).
 
-IDE 없이 하려면 아띠 스튜디오 저장소의 `scripts/setup-windows.sh`로 컴파일러를 만들고, 그 폴더를 `ARTI_WINDOWS`에 적습니다.
+IDE 없이 하려면 아띠 파스칼 스튜디오 저장소의 `scripts/setup-windows.sh`로 컴파일러를 만들고, 그 폴더를 `ARTI_WINDOWS`에 적습니다.
 
 ```sh
 /path/to/arti-studio/scripts/setup-windows.sh ~/windows-compiler

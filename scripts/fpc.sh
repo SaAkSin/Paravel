@@ -4,7 +4,7 @@
 # version of Free Pascal can stay the default one. FPC overrides the choice.
 #
 # TARGET=win64 compiles for 64-bit Windows. ARTI_WINDOWS then names the directory that
-# scripts/setup-windows.sh of Arti Studio has made.
+# scripts/setup-windows.sh of Arti Pascal Studio has made.
 
 ROOT=$PWD
 EXE=

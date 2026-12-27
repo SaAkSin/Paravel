@@ -1,5 +1,5 @@
 { The files that a project needs for Vite. The command vite:install writes them, and so
-  does Arti Studio, which has no views and no server. So this unit only uses Paravel.Support. }
+  does Arti Pascal Studio, which has no views and no server. So this unit only uses Paravel.Support. }
 unit Paravel.ViteSetup;
 
 {$mode delphi}{$H+}

@@ -793,7 +793,7 @@ begin
   for Name in Names do
     if EnvironmentValue(Name) <> '' then
       raise EParavel.CreateFmt('%s comes from the environment of the program, which goes before .env. ' +
-        'Change it where it is set, such as in the deployment diagram of Arti Studio.', [Name]);
+        'Change it where it is set, such as in the deployment diagram of Arti Pascal Studio.', [Name]);
 end;
 
 procedure KeyGenerate(const Args: TStringArray);
@@ -898,7 +898,7 @@ begin
     if Pending > 0 then
       Say(Format('  %d migrations have not run. The command migrate runs them.', [Pending]));
     DB.Disconnect;
-    { Arti Studio looks for this line. }
+    { Arti Pascal Studio looks for this line. }
     if Host = '0.0.0.0' then
       Say(Format('Server running on http://127.0.0.1:%d and all addresses of this computer', [Port]))
     else

@@ -6,7 +6,7 @@
 
 Laravel을 아는 사람이 라우트, 컨트롤러, 미들웨어, 모델, 마이그레이션, 블레이드 템플릿을 Pascal로 쓸 수 있습니다. 컴파일한 실행 파일 하나가 웹서버이고 명령이기도 합니다.
 
-Free Pascal용 Mac IDE인 아띠 스튜디오의 웹 프로젝트가 이 프레임워크를 씁니다. IDE 없이 Free Pascal만으로도 쓸 수 있습니다. Laravel의 공식 프로젝트는 아닙니다.
+Free Pascal용 Mac IDE인 아띠 파스칼 스튜디오의 웹 프로젝트가 이 프레임워크를 씁니다. IDE 없이 Free Pascal만으로도 쓸 수 있습니다. Laravel의 공식 프로젝트는 아닙니다.
 
 ![예제 Notes에 메모 세 개를 더한 화면](docs/images/notes.png)
 
