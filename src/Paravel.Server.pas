@@ -102,6 +102,9 @@ type
   { For Post }
   TLoopCall = procedure(const Text: string);
 
+  { For OnLate }
+  TLateEvent = procedure(const What: string; Seconds: Integer);
+
   { It is called in a worker thread, and must not raise. }
   TServerHandler = procedure(Request: TServerRequest; Reply: TServerReply);
 
@@ -115,6 +118,8 @@ type
     Reply: TServerReply;
     { Only for the thread of the loop. nil when the browser has gone }
     Client: TLSocket;
+    { Who answers it }
+    Worker: TThread;
     { For streams, under the lock of the server: what the loop has not taken yet }
     Pieces: string;
     Gone: Boolean;
@@ -127,6 +132,11 @@ type
   TServerWorker = class(TThread)
   private
     FServer: TWebServer;
+    { Under the lock of the server: what it does and since when. 0 when it waits for a request, and
+      while it writes a stream, which may take as long as it wants }
+    FBegun: QWord;
+    FWhat: string;
+    FLate: Boolean;
   protected
     procedure Execute; override;
   public
@@ -159,7 +169,13 @@ type
     FBell: TLHandle;
     FBellIn, FBellOut: THandle;
     FBusy: Integer;
-    FHasBell, FStop: Boolean;
+    FHasBell, FStop, FFailed: Boolean;
+    FTimeLimit: Integer;
+    FOnLate: TLateEvent;
+    { Changes while the loop goes on }
+    FBeat: LongWord;
+    FGuard: TThread;
+    FGuardStop: PRTLEvent;
     { When CloseIdle comes next }
     FNextCheck: QWord;
     FError: string;
@@ -173,6 +189,8 @@ type
     function TakeJob: TServerJob;
     procedure FinishJob(Job: TServerJob);
     procedure CloseIdle;
+    procedure CheckLate;
+    function Unfinished: Integer;
     procedure Retire(Worker: TServerWorker);
     procedure FreeRetired;
   public
@@ -184,6 +202,10 @@ type
     procedure Run;
     { For any thread, and for a signal }
     procedure Stop;
+    { The same for a server that cannot be trusted any more. Failed is True after Run then, and
+      the program should end with an error, so that what watches over it starts it again. When the
+      server cannot even stop, the program is ended. }
+    procedure Fail;
     { Calls it with this text in the thread of the loop, soon. For any thread }
     procedure Post(Call: TLoopCall; const Text: string);
     property Host: string read FHost;
@@ -194,6 +216,13 @@ type
     { How many answers can be streams at the same time. Each has a thread for itself, so that the
       workers stay free for the others. 200 without a change }
     property StreamLimit: Integer read FStreamLimit write FStreamLimit;
+    { In seconds. The server fails when an answer takes longer, because a thread that hangs cannot
+      be ended alone, and nobody gets an answer when all of them do. The others get theirs first.
+      Streams may take longer once they have begun. 0 is without a limit. }
+    property TimeLimit: Integer read FTimeLimit write FTimeLimit;
+    { In the thread of the loop, for each answer that took too long: such as GET /reports }
+    property OnLate: TLateEvent read FOnLate write FOnLate;
+    property Failed: Boolean read FFailed;
     { In each worker before it ends, for its connection to the database }
     property OnThreadEnd: TProcedure read FOnThreadEnd write FOnThreadEnd;
   end;
@@ -221,6 +250,10 @@ const
   { A silent websocket is asked whether it is still there, and closed without an answer. }
   PingTime = 30 * 1000;
   SilentTime = 75 * 1000;
+  { For those that have begun, when the server stops }
+  StopTime = 10 * 1000;
+  { Seconds without a sign of the loop, in addition to TimeLimit }
+  BeatTime = 10;
   { Between two looks for connections that are late }
   CheckTime = 250;
 
@@ -511,6 +544,8 @@ begin
       answer. }
     FServer.FWorkers.Add(TServerWorker.Create(FServer));
     FBegun := True;
+    if FJob.Worker <> nil then
+      TServerWorker(FJob.Worker).FBegun := 0;
     FServer.FStreamed.Add(FJob);
   finally
     LeaveCriticalSection(FServer.FLock);
@@ -1360,6 +1395,41 @@ begin
   inherited Create(False);
 end;
 
+type
+  { Ends the program when it cannot stop, and with a time limit also when its loop hangs. A broken
+    heap can stop every thread that asks for memory, so this one must not. }
+  TServerGuard = class(TThread)
+  private
+    FServer: TWebServer;
+  protected
+    procedure Execute; override;
+  end;
+
+procedure TServerGuard.Execute;
+var
+  Last: LongWord;
+  Quiet, Stopping: Integer;
+begin
+  Last := FServer.FBeat;
+  Quiet := 0;
+  Stopping := 0;
+  { The seconds are counted, and not taken from a clock: the whole program may have been paused. }
+  while not Terminated do
+  begin
+    RTLEventWaitFor(FServer.FGuardStop, 1000);
+    if Terminated then Break;
+    Inc(Quiet);
+    if FServer.FBeat <> Last then
+      Quiet := 0;
+    Last := FServer.FBeat;
+    if FServer.FFailed then
+      Inc(Stopping);
+    if (FServer.FTimeLimit > 0) and (Quiet > FServer.FTimeLimit + BeatTime) or
+      (Stopping > StopTime div 1000 + BeatTime) then
+      KillNow('The server hangs. The program ends.'#10);
+  end;
+end;
+
 procedure TServerWorker.Execute;
 var
   Job: TServerJob;
@@ -1368,6 +1438,12 @@ begin
   repeat
     Job := FServer.TakeJob;
     if Job = nil then Break;
+    Job.Worker := Self;
+    EnterCriticalSection(FServer.FLock);
+    { Without the question mark, behind which there may be secrets }
+    FWhat := Job.Request.Method + ' ' + Copy(Job.Request.Target, 1, Pos('?', Job.Request.Target + '?') - 1);
+    FBegun := GetTickCount64;
+    LeaveCriticalSection(FServer.FLock);
     try
       FServer.FHandler(Job.Request, Job.Reply);
     except
@@ -1378,6 +1454,10 @@ begin
     { Before FinishJob, which gives the job away. The server waits for all jobs, and then for the
       threads in its lists. }
     Streamed := Job.Reply.Begun;
+    EnterCriticalSection(FServer.FLock);
+    FBegun := 0;
+    FLate := False;
+    LeaveCriticalSection(FServer.FLock);
     if Streamed then
       FServer.Retire(Self);
     FServer.FinishJob(Job);
@@ -1472,21 +1552,32 @@ begin
   FTcp.Timeout := 1000;
   for I := 1 to Max(FWorkerCount, 1) do
     FWorkers.Add(TServerWorker.Create(Self));
+  { It exists before anything is wrong, because it needs memory. }
+  FGuardStop := RTLEventCreate;
+  FGuard := TServerGuard.Create(True);
+  TServerGuard(FGuard).FServer := Self;
+  FGuard.Start;
   while not FStop do
   begin
     FTcp.CallAction;
+    Inc(FBeat);
     { This looks at every connection, so not after each event. }
     if GetTickCount64 >= FNextCheck then
     begin
       FNextCheck := GetTickCount64 + CheckTime;
       CloseIdle;
+      CheckLate;
     end;
     FreeRetired;
   end;
   { Requests that have begun get their answers. }
-  Until_ := GetTickCount64 + 10000;
-  while (FBusy > 0) and (GetTickCount64 < Until_) do
+  Until_ := GetTickCount64 + StopTime;
+  while (Unfinished > 0) and (GetTickCount64 < Until_) do
+  begin
     FTcp.CallAction;
+    Inc(FBeat);
+    CheckLate;
+  end;
   RTLEventSetEvent(FWork);
   { A worker that still works after ten seconds ends with the program. }
   if FBusy = 0 then
@@ -1503,6 +1594,74 @@ begin
       TServerWorker(FRetired[I]).Free;
     end;
     FRetired.Clear;
+  end;
+  { The guard of a server that has failed watches until the program has ended. }
+  if FFailed then Exit;
+  FGuard.Terminate;
+  RTLEventSetEvent(FGuardStop);
+  FGuard.WaitFor;
+  FreeAndNil(FGuard);
+  RTLEventDestroy(FGuardStop);
+end;
+
+{ Finds answers that take too long }
+procedure TWebServer.CheckLate;
+var
+  I: Integer;
+  Time: QWord;
+  Worker: TServerWorker;
+  Found: TStringList;
+begin
+  if FTimeLimit <= 0 then Exit;
+  Time := GetTickCount64;
+  Found := nil;
+  EnterCriticalSection(FLock);
+  try
+    for I := 0 to FWorkers.Count - 1 do
+    begin
+      Worker := TServerWorker(FWorkers[I]);
+      if Worker.FLate or (Worker.FBegun = 0) or (Time <= Worker.FBegun + QWord(FTimeLimit) * 1000) then
+        Continue;
+      Worker.FLate := True;
+      if Found = nil then
+        Found := TStringList.Create;
+      Found.Add(Worker.FWhat);
+    end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if Found = nil then Exit;
+  try
+    Fail;
+    if Assigned(FOnLate) then
+      try
+        for I := 0 to Found.Count - 1 do
+          FOnLate(Found[I], FTimeLimit);
+      except
+        { The disk may be full. The server ends anyway. }
+      end;
+  finally
+    Found.Free;
+  end;
+end;
+
+{ The requests that can still get an answer while the server stops }
+function TWebServer.Unfinished: Integer;
+var
+  I, Late: Integer;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Late := 0;
+    for I := 0 to FWorkers.Count - 1 do
+      if TServerWorker(FWorkers[I]).FLate then
+        Inc(Late);
+    Result := FBusy - Late;
+    { Nobody is left for those that wait. }
+    if Late = FWorkers.Count then
+      Dec(Result, FWaiting.Count);
+  finally
+    LeaveCriticalSection(FLock);
   end;
 end;
 
@@ -1555,6 +1714,12 @@ procedure TWebServer.Stop;
 begin
   FStop := True;
   Ring;
+end;
+
+procedure TWebServer.Fail;
+begin
+  FFailed := True;
+  Stop;
 end;
 
 procedure TWebServer.Ring;

@@ -4,7 +4,7 @@ program ParavelTests;
 uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
   ServiceTests, ModelTests, ValidationTests, ApiTests, OperationTests, MessageTests, RealtimeTests,
-  AiTests, PlatformTests, ProcessTests, MongoTests, MongoQueueTests, OidcTests,
+  AiTests, PlatformTests, ProcessTests, RecoveryTests, MongoTests, MongoQueueTests, OidcTests,
   McpTests, LoadTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
@@ -508,6 +508,11 @@ begin
     HelpProcess;
     Exit;
   end;
+  if ParamStr(1) = '--server' then
+  begin
+    HelpServer;
+    Exit;
+  end;
   WorkDir := IncludeTrailingPathDelimiter(ExpandFileName(ParamStr(1)));
   ForceDirectories(WorkDir + 'site');
   SetBasePath(WorkDir + 'site');
@@ -543,6 +548,7 @@ begin
   Run('requests', TestRequests);
   Run('platform', TestPlatform);
   Run('process', TestProcess);
+  Run('recovery', TestRecovery);
   Run('livewire', TestLivewire);
   Run('vite', TestVite);
   Run('crypto', TestCrypto);

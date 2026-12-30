@@ -308,6 +308,28 @@ begin
   Result := Json(Data, Status);
 end;
 
+var
+  { Memory errors in a row, without a page in between that worked }
+  MemoryErrors: LongInt = 0;
+  MemoryErrorLimit: Integer = 0;
+
+{ One of them may be a small mistake, and only that page fails. But it may also have broken the memory
+  of the program, and then every page fails from now on, while the program seems to run. }
+procedure CountMemoryError(E: Exception);
+begin
+  if (MemoryErrorLimit <= 0) or not ((E is EAccessViolation) or (E is EInvalidPointer) or
+    (E is EStackOverflow) or (E is EObjectCheck)) then Exit;
+  if (InterlockedIncrement(MemoryErrors) <> MemoryErrorLimit) or (Application.Server = nil) then Exit;
+  Application.Server.Fail;
+  Log(Format('%d memory errors in a row. The server ends, to start again.', [MemoryErrorLimit]), 'critical');
+end;
+
+procedure TellLate(const What: string; Seconds: Integer);
+begin
+  Say(Format('  %s takes more than %d seconds.', [What, Seconds]));
+  Log(Format('%s takes more than %d seconds. The server ends, to start again.', [What, Seconds]), 'critical');
+end;
+
 { E as an answer }
 function ErrorResponse(E: Exception; Request: TRequest): TResponse;
 var
@@ -344,6 +366,7 @@ begin
   end
   else
   begin
+    CountMemoryError(E);
     Trace := TraceOf;
     Log(E.ClassName + ': ' + E.Message + #10 + Trace, 'error');
     if not Application.Quiet then
@@ -514,6 +537,8 @@ begin
           Response := Dispatch(Request);
         { Views read from the database as well. }
         Response.Prepare;
+        if not Static then
+          InterlockedExchange(MemoryErrors, 0);
       except
         on E: Exception do
           { A body with an error in it: there is no request then. }
@@ -869,6 +894,10 @@ begin
     FServer.BodyLimit := Int64(EnsureRange(Env('SERVER_BODY_LIMIT', 32), 1, 1024)) * 1024 * 1024;
     FServer.StreamLimit := EnsureRange(Env('SERVER_STREAMS', 200), 1, 10000);
     FServer.OnThreadEnd := CloseDatabase;
+    FServer.TimeLimit := EnsureRange(Env('SERVER_TIMEOUT', 0), 0, 24 * 3600);
+    FServer.OnLate := TellLate;
+    MemoryErrors := 0;
+    MemoryErrorLimit := EnsureRange(Env('SERVER_MEMORY_ERRORS', 0), 0, 1000);
     for I := 1 to Tries do
       try
         FServer.Listen(Host, Port);
@@ -904,6 +933,12 @@ begin
     else
       Say(Format('Server running on http://%s:%d', [Host, Port]));
     FServer.Run;
+    if FServer.Failed then
+    begin
+      Say('Server stopped, because something is wrong with it');
+      { Threads may still hang, and the memory may be broken. }
+      LeaveNow(1);
+    end;
     Say('Server stopped');
   finally
     FreeAndNil(FServer);

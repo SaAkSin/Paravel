@@ -90,6 +90,12 @@ function LoadFirstLibrary(const Names: array of string): TLibHandle;
 procedure WhenStopped(Call: TProcedure);
 { Ends the program with this text after so many seconds. 0 calls it off. }
 procedure EndAfter(Seconds: Integer; const Text: string);
+{ Ends the program at once, for one that something may be wrong with: nothing is freed, and no
+  thread is waited for. }
+procedure LeaveNow(Code: Integer);
+{ The same without a code, when even that may not work any more. It works in any thread, and does not
+  use the heap. }
+procedure KillNow(const Text: ShortString);
 
 { For other programs. A Handle is the end of a pipe that belongs to this program. }
 
@@ -284,6 +290,17 @@ begin
   fpSignal(SIGALRM, TooLong);
   if Seconds > 0 then
     fpAlarm(Seconds);
+end;
+
+procedure LeaveNow(Code: Integer);
+begin
+  fpExit(Code);
+end;
+
+procedure KillNow(const Text: ShortString);
+begin
+  fpWrite(2, Text[1], Length(Text));
+  fpKill(fpGetPid, SIGKILL);
 end;
 
 procedure IgnoreBrokenPipes;
@@ -897,6 +914,20 @@ begin
   { 8: only once }
   if not CreateTimerQueueTimer(Timer, 0, @TooLong, nil, DWORD(Seconds) * 1000, 0, 8) then
     Timer := 0;
+end;
+
+procedure LeaveNow(Code: Integer);
+begin
+  TerminateProcess(GetCurrentProcess, Code);
+end;
+
+procedure KillNow(const Text: ShortString);
+var
+  Count: DWORD;
+begin
+  Count := 0;
+  WriteFile(GetStdHandle(STD_ERROR_HANDLE), Text[1], Length(Text), Count, nil);
+  TerminateProcess(GetCurrentProcess, 1);
 end;
 
 { One line, from which a program in C gets the same parts again }
