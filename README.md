@@ -85,6 +85,91 @@ Result := View('posts.index', ['posts', Posts]);
 
 _모든 문서는 [문서 목록](docs/README.md)에 있습니다._
 
+## 구조
+
+프로젝트의 코드와 Paravel을 함께 컴파일하면 실행 파일 하나가 됩니다. 이 파일을 그냥 실행하면 웹서버이고, `migrate`나 `queue:work` 같은 이름을 붙이면 그 명령입니다. PHP-FPM처럼 요청마다 프로그램을 새로 띄우지 않고, 라우트와 읽은 뷰를 메모리에 둔 채로 요청을 계속 받습니다.
+
+```mermaid
+flowchart LR
+  Browser["브라우저"] --> Proxy["nginx 같은 프록시<br>HTTPS"]
+  subgraph Server["웹서버 bin/Notes: 프로세스 하나"]
+    Loop["이벤트 루프<br>epoll, kqueue, IOCP<br>모든 연결을 읽고 씀"]
+    Workers["작업 스레드 8개<br>라우트, 컨트롤러, 뷰"]
+    Loop -- 요청 --> Workers
+    Workers -- 응답 --> Loop
+  end
+  Proxy --> Loop
+  Workers --> Data[("데이터베이스")]
+  Workers --> Files[("storage<br>세션, 캐시, 로그")]
+  Queue["bin/Notes queue:work<br>쓸 때만 따로 실행"] --> Data
+  Schedule["bin/Notes schedule:run<br>쓸 때만 cron이 실행"] --> Data
+```
+
+- **이벤트 루프**는 스레드 하나로 모든 연결을 맡습니다. 요청이 다 오면 작업 스레드에 넘기고, 응답과 파일을 브라우저에 보냅니다. 웹소켓도 여기에서 돕니다.
+- **작업 스레드**는 한 번에 요청 하나를 처리합니다. 수는 `SERVER_WORKERS`로 바꿉니다. 모두 일하고 있으면 다음 요청은 기다립니다. 스트리밍 응답은 새 스레드가 자리를 채우므로 이 수를 줄이지 않습니다.
+- **데이터베이스 접속**은 스레드마다 따로 있고, 다음 요청에서 다시 씁니다.
+- **큐와 스케줄**은 같은 실행 파일을 다른 명령으로 실행한 프로세스입니다. 큐는 `QUEUE_CONNECTION`을 정하지 않으면 요청 안에서 바로 실행합니다.
+
+이벤트 루프는 운영체제의 이벤트 알림을 씁니다. 연결마다 스레드를 두거나 `select`로 모든 연결을 훑지 않습니다.
+
+| 운영체제 | 이벤트 루프가 기다리는 방법 |
+| --- | --- |
+| 리눅스 | epoll |
+| macOS | kqueue |
+| 윈도우즈 | IOCP(I/O 완료 포트). 소켓의 상태는 소켓 드라이버 AFD에 물어봅니다. AFD를 쓸 수 없으면 `WSAPoll` |
+
+웹서버에는 HTTPS가 없어서 공개된 서버에서는 프록시 뒤에 둡니다. 개발할 때는 브라우저가 웹서버에 바로 연결합니다.
+
+### 요청 하나가 지나는 길
+
+1. `public`에 있는 파일이면 그 파일로 답하고 끝납니다.
+2. CORS의 사전 요청과 점검 모드를 확인합니다.
+3. 주소와 메서드에 맞는 라우트를 찾습니다. 없으면 404나 405입니다.
+4. `api` 라우트가 아니면 다른 사이트에서 보낸 요청(CSRF)인지 확인합니다.
+5. 모든 라우트에 거는 미들웨어, 그 라우트의 미들웨어, 컨트롤러의 차례로 부릅니다.
+6. 컨트롤러가 돌려준 뷰나 JSON을 응답으로 만들고, 세션과 쿠키를 저장해서 보냅니다.
+7. 끝내지 않은 트랜잭션을 되돌리고, 요청에서 만든 모델을 해제합니다. 그래서 컨트롤러에서 `Free`를 부르지 않습니다.
+
+예외가 나면 그 요청만 오류 페이지나 JSON으로 답합니다. 메모리에 있는 전역 변수는 모든 요청이 함께 쓰므로, 요청마다 다른 값은 전역 변수에 두지 않습니다.
+
+### 프로젝트의 폴더
+
+폴더의 이름과 하는 일은 Laravel과 같습니다.
+
+```text
+Notes/
+  Notes.dpr                 프로그램 파일. 쓰는 유닛을 모두 적음
+  .env                      이 컴퓨터의 설정
+  app/controllers/          컨트롤러
+  app/models/               모델
+  database/migrations/      마이그레이션
+  routes/                   라우트
+  resources/views/          블레이드 템플릿
+  public/                   그대로 내보내는 파일
+  tests/                    테스트
+  storage/                  세션, 캐시, 로그, 올라온 파일
+```
+
+Laravel처럼 폴더를 뒤져 클래스를 찾지 않습니다. 라우트와 마이그레이션 같은 유닛은 `initialization`에서 스스로 등록하고, `Notes.dpr`의 `uses`에 있어야 프로그램에 들어갑니다. `.pas` 파일은 컴파일되어 실행 파일에 들어가지만 `resources`와 `public`, `.env`는 실행할 때 읽으므로 서버에 함께 둡니다.
+
+### 프레임워크의 유닛
+
+`src`의 유닛은 하는 일로 나누면 이렇습니다. 필요한 것만 `uses`에 적으면 되고, `queue:work` 같은 명령도 그 유닛을 쓸 때만 생깁니다.
+
+| 하는 일 | 유닛 `Paravel.*` |
+| --- | --- |
+| 시작과 명령, 웹서버 | `Application`, `Server` |
+| 요청 처리 | `Routing`, `Http`, `Session`, `Validation`, `Cors`, `RateLimiter`, `Maintenance` |
+| 로그인과 보안 | `Auth`, `Accounts`, `Tokens`, `Oidc`, `Jwt`, `Crypto` |
+| 화면 | `View`, `Livewire`, `Vite`, `Lang` |
+| 자료 | `Database`, `Model`, `Resource`, `Factory`, `Mongo` |
+| 뒤에서 하는 일과 저장 | `Queue`, `Schedule`, `Events`, `Cache`, `Storage`, `Logging` |
+| 바깥과 주고받기 | `HttpClient`, `Mail`, `Notifications`, `Broadcast`, `Ai`, `Mcp`, `Process` |
+| 시험 | `Testing`, `TestRunner`, `LoadTest` |
+| 바탕 | `Support`, `Platform` |
+
+소켓은 [arti-lnet](https://github.com/SaAkSin/arti-lnet)이 맡고, 데이터베이스와 libcurl, OpenSSL의 라이브러리는 처음 쓸 때 읽습니다. 모든 유닛의 설명은 [소스 구성과 시험](docs/development.md)에 있습니다.
+
 ## 개발 환경
 
 설치에 쓴 도구만 있으면 됩니다. 시험은 프레임워크와 예제를 빌드해서 실행합니다.
