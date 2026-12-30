@@ -93,7 +93,7 @@ _모든 문서는 [문서 목록](docs/README.md)에 있습니다._
 flowchart LR
   Browser["브라우저"] --> Proxy["nginx 같은 프록시<br>HTTPS"]
   subgraph Server["웹서버 bin/Notes: 프로세스 하나"]
-    Loop["이벤트 루프<br>모든 연결을 읽고 씀"]
+    Loop["이벤트 루프<br>epoll, kqueue, IOCP<br>모든 연결을 읽고 씀"]
     Workers["작업 스레드 8개<br>라우트, 컨트롤러, 뷰"]
     Loop -- 요청 --> Workers
     Workers -- 응답 --> Loop
@@ -109,6 +109,14 @@ flowchart LR
 - **작업 스레드**는 한 번에 요청 하나를 처리합니다. 수는 `SERVER_WORKERS`로 바꿉니다. 모두 일하고 있으면 다음 요청은 기다립니다. 스트리밍 응답은 새 스레드가 자리를 채우므로 이 수를 줄이지 않습니다.
 - **데이터베이스 접속**은 스레드마다 따로 있고, 다음 요청에서 다시 씁니다.
 - **큐와 스케줄**은 같은 실행 파일을 다른 명령으로 실행한 프로세스입니다. 큐는 `QUEUE_CONNECTION`을 정하지 않으면 요청 안에서 바로 실행합니다.
+
+이벤트 루프는 운영체제의 이벤트 알림을 씁니다. 연결마다 스레드를 두거나 `select`로 모든 연결을 훑지 않습니다.
+
+| 운영체제 | 이벤트 루프가 기다리는 방법 |
+| --- | --- |
+| 리눅스 | epoll |
+| macOS | kqueue |
+| 윈도우즈 | IOCP(I/O 완료 포트). 소켓의 상태는 소켓 드라이버 AFD에 물어봅니다. AFD를 쓸 수 없으면 `WSAPoll` |
 
 웹서버에는 HTTPS가 없어서 공개된 서버에서는 프록시 뒤에 둡니다. 개발할 때는 브라우저가 웹서버에 바로 연결합니다.
 
@@ -160,7 +168,7 @@ Laravel처럼 폴더를 뒤져 클래스를 찾지 않습니다. 라우트와 �
 | 시험 | `Testing`, `TestRunner`, `LoadTest` |
 | 바탕 | `Support`, `Platform` |
 
-소켓은 [arti-lnet](https://github.com/SaAkSin/arti-lnet)이 맡고, 데이터베이스와 libcurl, OpenSSL의 라이브러리는 처음 쓸 때 읽습니다. 모든 유닛의 설명과 이벤트 루프가 운영체제마다 기다리는 방법은 [소스 구성과 시험](docs/development.md)에 있습니다.
+소켓은 [arti-lnet](https://github.com/SaAkSin/arti-lnet)이 맡고, 데이터베이스와 libcurl, OpenSSL의 라이브러리는 처음 쓸 때 읽습니다. 모든 유닛의 설명은 [소스 구성과 시험](docs/development.md)에 있습니다.
 
 ## 개발 환경
 
