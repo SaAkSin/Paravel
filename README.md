@@ -120,6 +120,14 @@ flowchart LR
 
 웹서버에는 HTTPS가 없어서 공개된 서버에서는 프록시 뒤에 둡니다. 개발할 때는 브라우저가 웹서버에 바로 연결합니다.
 
+### 서버에 놓이는 모습
+
+아띠 스튜디오에서는 이 구조를 배치 다이어그램으로 그리고 그대로 배포합니다. 아래 그림에서는 Caddy가 HTTPS로 받은 요청을 같은 서버의 `Shop`에 넘기고, `Shop`은 다른 서버의 MySQL을 씁니다.
+
+![아띠 스튜디오의 배치 다이어그램. 앱 서버에 Caddy와 Shop이, 데이터베이스 서버에 MySQL이 있음](docs/images/deployment.png)
+
+**Deploy**를 누르면 리눅스용으로 컴파일해 SSH로 올리고, `migrate`를 실행한 뒤 systemd 서비스로 켭니다. 새 버전이 답하지 않으면 앞 버전으로 되돌립니다([아띠 스튜디오의 배치와 배포](https://github.com/SaAkSin/arti-studio/blob/main/docs/deployment.md)). 아띠 스튜디오 없이 올리는 방법은 [서버에 올리기](docs/configuration.md#서버에-올리기)에 있습니다.
+
 ### 요청 하나가 지나는 길
 
 1. `public`에 있는 파일이면 그 파일로 답하고 끝납니다.
