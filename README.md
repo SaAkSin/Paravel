@@ -182,6 +182,8 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 다음 버전
+    * 추가: 답이 너무 오래 걸리거나 메모리 오류가 잇따르면 서버가 오류로 끝나서 systemd가 다시 켜게 하는 `SERVER_TIMEOUT`과 `SERVER_MEMORY_ERRORS`. 적지 않으면 전과 같습니다
 * 0.6.2
     * 수정: `key:generate`와 `broadcast:key`는 같은 이름의 환경 변수가 있으면 `.env`에 쓰지 않고 알려 줌. 환경 변수가 먼저라서 새 키가 쓰이지 않았습니다
 * 0.6.1
