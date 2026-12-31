@@ -40,7 +40,9 @@
 | `THROTTLE_STORE` | `CACHE_STORE`가 `database`이면 그것, 아니면 `memory` | `throttle`이 횟수를 적는 캐시 |
 | `QUEUE_CONNECTION` | `sync` | [큐](queue.md). `database`와 `mongodb`는 `queue:work`가 실행 |
 | `DB_QUEUE_RETRY_AFTER` | `90` | 끝나지 않은 일을 다른 프로그램이 가져가는 시간(초). `Timeout`보다 길어야 합니다 |
-| `UPLOAD_WORKERS`, `UPLOAD_QUEUE_LIMIT` | `2`, `256` | 동시에 검사할 파일의 수, 기다리는 파일의 크기(MB). [파일 업로드](uploads.md) |
+| `UPLOAD_ALLOW`, `UPLOAD_BLOCK` | `default`, 빈 값 | 올릴 수 있는 파일의 형식과 막을 형식. [파일 업로드](uploads.md) |
+| `UPLOAD_MAX`, `UPLOAD_PIXELS` | `1024`, `100` | 올릴 수 있는 파일의 크기(MB)와 사진의 화소(백만). `UPLOAD_MAX=0`은 제한 없음 |
+| `UPLOAD_PART`, `UPLOAD_PATH`, `UPLOAD_WORKERS` | `8`, `storage/uploads`, `2` | 조각의 크기(MB), 파일을 잠시 두는 폴더, 동시에 검사할 파일의 수 |
 | `FILESYSTEM_DISK` | `local` | [파일 저장소](storage.md) |
 | `LOG_CHANNEL` | `single` | `single`, `daily`, `stderr`, `null`. 쉼표로 이을 수 있음 |
 | `LOG_LEVEL`, `LOG_DAILY_DAYS` | `debug`, `14` | 적을 가장 낮은 단계, `daily`가 두는 날 수 |

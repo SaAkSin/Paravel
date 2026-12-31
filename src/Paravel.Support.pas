@@ -204,6 +204,8 @@ function TryParseHttpDate(const S: string; out Value: TDateTime): Boolean;
 
 function ReadFileText(const FileName: string): string;
 procedure WriteFileText(const FileName, Text: string);
+{ In bytes. Raises EFOpenError without a file }
+function FileLength(const FileName: string): Int64;
 
 var
   { With a point, on every computer }
@@ -1716,6 +1718,18 @@ begin
     SetLength(Result, Stream.Size);
     if Result <> '' then
       Stream.ReadBuffer(Result[1], Length(Result));
+  finally
+    Stream.Free;
+  end;
+end;
+
+function FileLength(const FileName: string): Int64;
+var
+  Stream: TStream;
+begin
+  Stream := OpenToRead(FileName);
+  try
+    Result := Stream.Size;
   finally
     Stream.Free;
   end;

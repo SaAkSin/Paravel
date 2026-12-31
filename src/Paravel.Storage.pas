@@ -31,6 +31,8 @@ type
     procedure List(const Prefix: string; Deep: Boolean; Files, Folders: TStrings);
       virtual; abstract;
     procedure DoPut(const Path, Content: string; Visible: Boolean); virtual; abstract;
+    { The same for a file that need not fit into the memory }
+    procedure DoPutFile(const Path, FileName: string; Visible: Boolean); virtual;
     { False when there is none }
     function DoGet(const Path: string; out Content: string): Boolean; virtual; abstract;
     function DoDelete(const Path: string): Boolean; virtual; abstract;
@@ -49,6 +51,8 @@ type
     function PutFile(const Dir: string; Upload: TUploadedFile; Visible: Boolean = False): string;
     function PutFileAs(const Dir: string; Upload: TUploadedFile; const Name: string;
       Visible: Boolean = False): string;
+    { With this path. PutFile and PutFileAs use it. }
+    procedure PutUpload(const Path: string; Upload: TUploadedFile; Visible: Boolean = False);
     { For small files, because the whole file is written again in a service }
     procedure Append(const Path, Text: string); virtual;
     procedure Prepend(const Path, Text: string);
@@ -110,7 +114,7 @@ function SignedS3Url(const Method, Url, Region, Key, Secret, Token: string; Time
 implementation
 
 uses
-  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, Paravel.Platform, Paravel.Crypto, Paravel.Routing,
+  {$ifdef UNIX}BaseUnix,{$endif} StrUtils, DateUtils, Math, Paravel.Platform, Paravel.Crypto, Paravel.Routing,
   Paravel.Application;
 
 type
@@ -118,9 +122,11 @@ type
   private
     FRoot, FUrl: string;
     function FileOf(const Path: string): string;
+    procedure PutWhole(const Path, Content, Source: string);
   protected
     procedure List(const Prefix: string; Deep: Boolean; Files, Folders: TStrings); override;
     procedure DoPut(const Path, Content: string; Visible: Boolean); override;
+    procedure DoPutFile(const Path, FileName: string; Visible: Boolean); override;
     function DoGet(const Path: string; out Content: string): Boolean; override;
     function DoDelete(const Path: string): Boolean; override;
     function Find(const Path: string; out Size: Int64; out Time: TDateTime): Boolean; override;
@@ -147,6 +153,7 @@ type
   protected
     procedure List(const Prefix: string; Deep: Boolean; Files, Folders: TStrings); override;
     procedure DoPut(const Path, Content: string; Visible: Boolean); override;
+    procedure DoPutFile(const Path, FileName: string; Visible: Boolean); override;
     function DoGet(const Path: string; out Content: string): Boolean; override;
     function DoDelete(const Path: string): Boolean; override;
     function Find(const Path: string; out Size: Int64; out Time: TDateTime): Boolean; override;
@@ -239,10 +246,23 @@ end;
 function TDisk.PutFileAs(const Dir: string; Upload: TUploadedFile; const Name: string;
   Visible: Boolean): string;
 begin
-  Upload.Approve;
   Result := Clean(Dir, False);
   Result := Clean(Result + IfThen(Result <> '', '/') + Name);
-  DoPut(Result, Upload.Content, Visible);
+  PutUpload(Result, Upload, Visible);
+end;
+
+procedure TDisk.PutUpload(const Path: string; Upload: TUploadedFile; Visible: Boolean);
+begin
+  Upload.Approve;
+  if Upload.FileName <> '' then
+    DoPutFile(Clean(Path), Upload.FileName, Visible)
+  else
+    DoPut(Clean(Path), Upload.Content, Visible);
+end;
+
+procedure TDisk.DoPutFile(const Path, FileName: string; Visible: Boolean);
+begin
+  DoPut(Path, ReadFileText(FileName), Visible);
 end;
 
 procedure TDisk.Append(const Path, Text: string);
@@ -422,6 +442,17 @@ begin
 end;
 
 procedure TLocalDisk.DoPut(const Path, Content: string; Visible: Boolean);
+begin
+  PutWhole(Path, Content, '');
+end;
+
+procedure TLocalDisk.DoPutFile(const Path, FileName: string; Visible: Boolean);
+begin
+  PutWhole(Path, '', FileName);
+end;
+
+{ The text, or what is in the file Source }
+procedure TLocalDisk.PutWhole(const Path, Content, Source: string);
 var
   Name: string;
 begin
@@ -429,7 +460,13 @@ begin
   Name := FileOf(Path) + '.' + RandomToken(6) + '.tmp';
   if not ForceDirectories(ExtractFileDir(Name)) then
     raise EStorage.CreateFmt('The folder of "%s" cannot be made on the disk %s.', [Path, FName]);
-  WriteFileText(Name, Content);
+  if Source = '' then
+    WriteFileText(Name, Content)
+  else if not DuplicateFile(Source, Name) then
+  begin
+    DeleteFile(Name);
+    raise EStorage.CreateFmt('"%s" cannot be written on the disk %s.', [Path, FName]);
+  end;
   if not ReplaceFile(Name, FileOf(Path)) then
   begin
     DeleteFile(Name);
@@ -706,7 +743,7 @@ begin
   Request := Request.WithHeader('Authorization', 'AWS4-HMAC-SHA256 Credential=' + Setting('KEY') +
     '/' + Scope + ', SignedHeaders=' + Names + ', Signature=' + ToHex(HmacSha256(Text,
     SignatureKey(FormatDateTime('yyyymmdd', Time), Region, Setting('SECRET')))));
-  if Method = 'PUT' then
+  if (Method = 'PUT') or (Method = 'POST') then
   begin
     Text := 'application/octet-stream';
     for I := 0 to Length(Headers) div 2 - 1 do
@@ -795,6 +832,72 @@ begin
   else
     Response := Send('PUT', Path, '', Content, ['Content-Type', MimeType(Path)]);
   NeedSuccess(Self, Response, 'Writing "' + Path + '"');
+end;
+
+{ A large file goes in parts, as S3 takes no more than 5 GB at once. }
+procedure TS3Disk.DoPutFile(const Path, FileName: string; Visible: Boolean);
+const
+  MB = 1024 * 1024;
+  MaxParts = 10000;
+var
+  Response: IHttpResponse;
+  Stream: TStream;
+  Id, List, Tag, Text: string;
+  Part, Size: Int64;
+  At, Number: Integer;
+begin
+  Stream := OpenToRead(FileName);
+  try
+    if Stream.Size <= 32 * MB then
+    begin
+      inherited DoPutFile(Path, FileName, Visible);
+      Exit;
+    end;
+    Part := Max(16 * MB, Stream.Size div (MaxParts - 1) + 1);
+    if Visible then
+      Response := Send('POST', Path, 'uploads=', '', ['Content-Type', MimeType(Path), 'x-amz-acl',
+        'public-read'])
+    else
+      Response := Send('POST', Path, 'uploads=', '', ['Content-Type', MimeType(Path)]);
+    NeedSuccess(Self, Response, 'Writing "' + Path + '"');
+    At := 1;
+    Id := XmlText(Response.Body, 'UploadId', At);
+    if Id = '' then
+      raise EStorage.CreateFmt('The disk %s has given no number for "%s".', [FName, Path]);
+    try
+      List := '';
+      Number := 0;
+      while Stream.Position < Stream.Size do
+      begin
+        Inc(Number);
+        Size := Min(Part, Stream.Size - Stream.Position);
+        SetLength(Text, Size);
+        Stream.ReadBuffer(Text[1], Size);
+        Response := Send('PUT', Path, 'partNumber=' + IntToStr(Number) + '&uploadId=' + UrlEncode(Id),
+          Text, []);
+        NeedSuccess(Self, Response, Format('Writing part %d of "%s"', [Number, Path]));
+        Tag := Response.Header('ETag');
+        List := List + Format('<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>', [Number,
+          EscapeHtml(Tag)]);
+      end;
+      Response := Send('POST', Path, 'uploadId=' + UrlEncode(Id), '<CompleteMultipartUpload>' + List +
+        '</CompleteMultipartUpload>', []);
+      NeedSuccess(Self, Response, 'Writing "' + Path + '"');
+      { This one can fail after it has said 200. }
+      if Pos('<Error>', Response.Body) > 0 then
+        raise EStorage.CreateFmt('The parts of "%s" cannot be put together on the disk %s.', [Path, FName]);
+    except
+      { Parts cost money as long as they are there. }
+      try
+        Send('DELETE', Path, 'uploadId=' + UrlEncode(Id), '', []);
+      except
+        on E: Exception do ;
+      end;
+      raise;
+    end;
+  finally
+    Stream.Free;
+  end;
 end;
 
 function TS3Disk.DoGet(const Path: string; out Content: string): Boolean;
@@ -1041,9 +1144,9 @@ begin
 end;
 
 { For TUploadedFile.Store }
-procedure StoreUpload(const Disk, Path, Content: string);
+procedure StoreUpload(const Disk, Path: string; Upload: TUploadedFile);
 begin
-  Storage.Disk(Disk).Put(Path, Content);
+  Storage.Disk(Disk).PutUpload(Path, Upload);
 end;
 
 initialization

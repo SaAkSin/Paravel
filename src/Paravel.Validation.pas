@@ -82,7 +82,7 @@ type
 
 const
   { :min and so on are the parts after the colon. }
-  Texts: array[0..131] of TText = (
+  Texts: array[0..132] of TText = (
     (Name: 'accepted'; English: 'The :attribute must be accepted.';
       Korean: ':attribute 항목에 동의해야 합니다.'),
     (Name: 'accepted_if'; English: 'The :attribute must be accepted when :other is :value.';
@@ -199,6 +199,8 @@ const
       Korean: ':attribute 파일에 다른 파일이 숨어 있습니다.'),
     (Name: 'inspected.interrupted'; English: 'The upload of the :attribute was interrupted. Try again.';
       Korean: ':attribute 파일을 올리다가 끊겼습니다. 다시 올려 주세요.'),
+    (Name: 'inspected.not_allowed'; English: 'The :attribute has a type that is not allowed.';
+      Korean: ':attribute 파일은 받지 않는 형식입니다.'),
     (Name: 'inspected.not_stored'; English: 'The :attribute could not be stored. Try again later.';
       Korean: ':attribute 파일을 저장하지 못했습니다. 나중에 다시 올려 주세요.'),
     (Name: 'inspected.too_large'; English: 'The :attribute is too large.';
