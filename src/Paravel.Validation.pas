@@ -82,7 +82,7 @@ type
 
 const
   { :min and so on are the parts after the colon. }
-  Texts: array[0..119] of TText = (
+  Texts: array[0..131] of TText = (
     (Name: 'accepted'; English: 'The :attribute must be accepted.';
       Korean: ':attribute 항목에 동의해야 합니다.'),
     (Name: 'accepted_if'; English: 'The :attribute must be accepted when :other is :value.';
@@ -185,6 +185,30 @@ const
     (Name: 'in_array_keys';
       English: 'The :attribute must contain at least one of the following keys: :values.';
       Korean: ':attribute 항목에는 다음 키 중 하나가 있어야 합니다: :values'),
+    (Name: 'inspected.active_content'; English: 'The :attribute has macros, scripts or other files in it.';
+      Korean: ':attribute 파일에 매크로나 스크립트, 다른 파일이 들어 있습니다.'),
+    (Name: 'inspected.bad_name'; English: 'The :attribute has files with names that are not allowed.';
+      Korean: ':attribute 파일 안에 쓸 수 없는 이름의 파일이 있습니다.'),
+    (Name: 'inspected.broken'; English: 'The :attribute is damaged.';
+      Korean: ':attribute 파일이 손상되었습니다.'),
+    (Name: 'inspected.empty'; English: 'The :attribute is empty.';
+      Korean: ':attribute 파일이 비어 있습니다.'),
+    (Name: 'inspected.encrypted'; English: 'The :attribute has a password.';
+      Korean: ':attribute 파일에 암호가 걸려 있습니다.'),
+    (Name: 'inspected.hidden_data'; English: 'The :attribute has another file hidden in it.';
+      Korean: ':attribute 파일에 다른 파일이 숨어 있습니다.'),
+    (Name: 'inspected.interrupted'; English: 'The upload of the :attribute was interrupted. Try again.';
+      Korean: ':attribute 파일을 올리다가 끊겼습니다. 다시 올려 주세요.'),
+    (Name: 'inspected.not_stored'; English: 'The :attribute could not be stored. Try again later.';
+      Korean: ':attribute 파일을 저장하지 못했습니다. 나중에 다시 올려 주세요.'),
+    (Name: 'inspected.too_large'; English: 'The :attribute is too large.';
+      Korean: ':attribute 파일이 너무 큽니다.'),
+    (Name: 'inspected.unavailable'; English: 'The :attribute could not be checked. Try again later.';
+      Korean: ':attribute 파일을 검사하지 못했습니다. 나중에 다시 올려 주세요.'),
+    (Name: 'inspected.unreadable'; English: 'The :attribute cannot be read.';
+      Korean: ':attribute 파일을 읽을 수 없습니다.'),
+    (Name: 'inspected.unsupported'; English: 'The :attribute has a type that is not allowed.';
+      Korean: ':attribute 파일은 받을 수 없는 형식입니다.'),
     (Name: 'integer'; English: 'The :attribute must be an integer.';
       Korean: ':attribute 항목은 정수여야 합니다.'),
     (Name: 'ip'; English: 'The :attribute must be a valid IP address.';

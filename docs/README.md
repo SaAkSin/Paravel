@@ -26,6 +26,7 @@
 | [다른 서버에 요청하기](http-client.md) | HTTP 클라이언트 |
 | [다른 프로그램 실행하기](process.md) | 명령 실행, 시간 제한, 주고받기 |
 | [파일 저장소](storage.md) | 디스크, S3, 잠시 쓰는 주소 |
+| [파일 업로드](uploads.md) | 올린 파일을 VM 안에서 검사하기, 상태와 진행률 |
 | [여러 언어](localization.md) | `lang` 폴더, 개수에 따른 글, 요청마다 다른 언어 |
 | [테스트](testing.md) | `tests/Unit`, `tests/Feature`, 요청과 데이터베이스 확인, 팩토리 |
 | [부하 테스트](load-testing.md) | 동시에 쓸 수 있는 사용자, 요청마다 쓰는 CPU와 메모리, 클라우드 비용 |

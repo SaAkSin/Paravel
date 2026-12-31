@@ -231,6 +231,7 @@ end;
 
 function TDisk.PutFile(const Dir: string; Upload: TUploadedFile; Visible: Boolean): string;
 begin
+  Upload.Approve;
   Result := PutFileAs(Dir, Upload, RandomToken(20) + IfThen(Upload.Extension <> '', '.') +
     Upload.Extension, Visible);
 end;
@@ -238,6 +239,7 @@ end;
 function TDisk.PutFileAs(const Dir: string; Upload: TUploadedFile; const Name: string;
   Visible: Boolean): string;
 begin
+  Upload.Approve;
   Result := Clean(Dir, False);
   Result := Clean(Result + IfThen(Result <> '', '/') + Name);
   DoPut(Result, Upload.Content, Visible);

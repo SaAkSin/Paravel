@@ -5,7 +5,7 @@ uses
   {$ifdef UNIX}cthreads,{$endif} SysUtils, Testing, LivewireTests, TestingTests, AuthTests,
   ServiceTests, ModelTests, ValidationTests, ApiTests, OperationTests, MessageTests, RealtimeTests,
   AiTests, PlatformTests, ProcessTests, RecoveryTests, MongoTests, MongoQueueTests, OidcTests,
-  McpTests, LoadTests,
+  McpTests, LoadTests, UploadTests,
   Paravel.Support, Paravel.Database, Paravel.Model, Paravel.View, Paravel.Server, Paravel.Http, Paravel.Routing,
   Paravel.Application, Paravel.Vite, Paravel.ViteSetup;
 
@@ -581,6 +581,7 @@ begin
   Run('oidc', TestOidc);
   Run('mcp', TestMcp);
   Run('load', TestLoad);
+  Run('uploads', TestUploads);
   { Last, because it needs a database of its own }
   if Driver = '' then
     Run('testing', TestTesting);

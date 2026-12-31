@@ -171,7 +171,7 @@ Laravel처럼 폴더를 뒤져 클래스를 찾지 않습니다. 라우트와 �
 | 로그인과 보안 | `Auth`, `Accounts`, `Tokens`, `Oidc`, `Jwt`, `Crypto` |
 | 화면 | `View`, `Livewire`, `Vite`, `Lang` |
 | 자료 | `Database`, `Model`, `Resource`, `Factory`, `Mongo` |
-| 뒤에서 하는 일과 저장 | `Queue`, `Schedule`, `Events`, `Cache`, `Storage`, `Logging` |
+| 뒤에서 하는 일과 저장 | `Queue`, `Schedule`, `Events`, `Cache`, `Storage`, `Uploads`, `Logging` |
 | 바깥과 주고받기 | `HttpClient`, `Mail`, `Notifications`, `Broadcast`, `Ai`, `Mcp`, `Process` |
 | 시험 | `Testing`, `TestRunner`, `LoadTest` |
 | 바탕 | `Support`, `Platform` |
