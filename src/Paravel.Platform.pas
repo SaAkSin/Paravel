@@ -841,11 +841,11 @@ end;
 
 function FreeSpace(const Dir: string): Int64;
 var
-  Free, Total, All: ULARGE_INTEGER;
+  Free, Total: TLargeInteger;
 begin
   Result := -1;
-  if GetDiskFreeSpaceExW(PWideChar(UTF8Decode(Dir)), @Free, @Total, @All) then
-    Result := Free.QuadPart;
+  if GetDiskFreeSpaceExW(PWideChar(UTF8Decode(Dir)), Free, Total, nil) then
+    Result := Free;
 end;
 
 function ReplaceFile(const Source, Target: string): Boolean;
