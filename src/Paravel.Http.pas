@@ -22,12 +22,32 @@ type
     property Headers: TData read FHeaders write FHeaders;
   end;
 
+  { Paravel.Uploads has found something wrong with a file, so it is not stored. Becomes a page
+    with the status 422 }
+  EUploadRefused = class(EHttp)
+  private
+    FReason: string;
+  public
+    constructor Create(const AReason, Text: string); reintroduce;
+    { Such as broken or hidden_data }
+    property Reason: string read FReason;
+  end;
+
   { A file from a form with enctype="multipart/form-data" }
   TUploadedFile = class(TDataObject)
   private
     FClientName, FContent, FContentType: string;
+    FReport: TData;
     function GetSize: Int64;
   public
+    constructor CreateFrom(const AClientName, AContentType, AContent: string);
+    { Lets the module of Paravel.Uploads look at it, once. Returns what it says: ok, type,
+      extension, width, height and so on, or reason. NULL when the program uses no module }
+    function Inspect: TData;
+    { Raises EUploadRefused when the module does not like it. Store and Storage call it. }
+    procedure Approve;
+    { What Inspect has found }
+    property Report: TData read FReport write FReport;
     { From what is in the file, and not from its name, as the name could lie. ''
       when it is not known }
     function MimeType: string;
@@ -314,6 +334,9 @@ var
   { Gets every page that a view has made. Paravel.Livewire adds its script. }
   PageFilter: TPageFilter = nil;
   { Paravel.Auth finds the user here. }
+  { Set by Uploads.InspectWith. The report for a file, and the text for a reason }
+  InspectUpload: function(Upload: TUploadedFile): TData = nil;
+  UploadMessage: function(const Reason, Name: string): string = nil;
   { nil without Paravel.Storage in the program }
   StoreOnDisk: procedure(const Disk, Path, Content: string) = nil;
   FindUser: function(Request: TRequest): TModel = nil;
@@ -455,7 +478,37 @@ begin
   raise EHttp.Create(Status, Text);
 end;
 
+{ EUploadRefused }
+
+constructor EUploadRefused.Create(const AReason, Text: string);
+begin
+  inherited Create(422, Text);
+  FReason := AReason;
+end;
+
 { TUploadedFile }
+
+constructor TUploadedFile.CreateFrom(const AClientName, AContentType, AContent: string);
+begin
+  Create;
+  FClientName := AClientName;
+  FContentType := AContentType;
+  FContent := AContent;
+end;
+
+function TUploadedFile.Inspect: TData;
+begin
+  if FReport.IsNull and Assigned(InspectUpload) then
+    FReport := InspectUpload(Self);
+  Result := FReport;
+end;
+
+procedure TUploadedFile.Approve;
+begin
+  if Inspect.IsNull or FReport['ok'].AsBoolean then Exit;
+  raise EUploadRefused.Create(FReport['reason'].AsString,
+    UploadMessage(FReport['reason'].AsString, FClientName));
+end;
 
 function TUploadedFile.GetSize: Int64;
 begin
@@ -465,7 +518,13 @@ end;
 function TUploadedFile.MimeType: string;
 begin
   Result := '';
-  if StartsWith(#$FF#$D8#$FF, FContent) then
+  if not FReport.IsNull then
+  begin
+    { It has looked at more than the first bytes. }
+    if FReport['ok'].AsBoolean then
+      Result := FReport['type'].AsString;
+  end
+  else if StartsWith(#$FF#$D8#$FF, FContent) then
     Result := 'image/jpeg'
   else if StartsWith(#$89'PNG'#13#10#$1A#10, FContent) then
     Result := 'image/png'
@@ -491,6 +550,12 @@ var
   Kind, Name: string;
   I: Integer;
 begin
+  if not FReport.IsNull then
+  begin
+    if FReport['ok'].AsBoolean then
+      Exit(FReport['extension'].AsString);
+    Exit('');
+  end;
   Kind := MimeType;
   if Kind = 'image/jpeg' then
     Exit('jpg');
@@ -514,6 +579,7 @@ function TUploadedFile.Store(const Dir, Disk: string): string;
 var
   Name: string;
 begin
+  Approve;
   Name := RandomToken(20);
   if Extension <> '' then
     Name := Name + '.' + Extension;
@@ -528,6 +594,7 @@ begin
   if (Name = '') or (Pos('..', Result) > 0) or (Result[1] = '/') or (Pos(#0, Result) > 0) or
     not IsPlainPath(Result) then
     raise EParavel.CreateFmt('A file cannot be stored as "%s".', [Result]);
+  Approve;
   if Assigned(StoreOnDisk) then
   begin
     StoreOnDisk(Disk, Result, FContent);

@@ -52,6 +52,7 @@ TPost.CreateFrom(Input);
 | `unique:테이블,열,제외할 id` | 테이블에 없는 값. 열을 적지 않으면 필드 이름을 씁니다 |
 | `exists:테이블,열` | 테이블에 있는 값 |
 | `file`, `image`, `mimes:jpg,pdf`, `mimetypes:image/*`, `extensions:jpg` | 올라온 파일. `extensions`는 이름만 보므로 `mimes`와 함께 쓰세요 |
+| `inspected` | 올라온 파일을 모듈이 검사해 통과함. [파일 업로드](uploads.md) |
 | `dimensions:min_width=100,ratio=3/2` | 그림의 크기. `width`, `height`와 `min_`, `max_`도 있습니다 |
 
 `min`과 `max`는 `integer`나 `numeric`과 함께 쓰면 숫자의 크기를, 아니면 글자 수를 봅니다.

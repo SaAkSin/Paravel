@@ -229,6 +229,14 @@ type
 
 function StatusText(Status: Integer): string;
 
+var
+  { How much of a body has come: for each part of it, in the thread of the loop, so it must be
+    quick. Total is 0 when the browser does not say it. Fault is 0, or the status with which the
+    server has refused the rest, or -1 when the connection has broken. }
+  OnReceive: procedure(const Target: string; Got, Total: Int64; Fault: Integer) = nil;
+  { When the command serve has stopped the server, and the rest of the program is still there }
+  OnServerEnd: TProcedure = nil;
+
 implementation
 
 uses
@@ -309,6 +317,7 @@ type
     procedure Advance;
     function TakeLine(out Line: string): Boolean;
     procedure TakeBody(Count: Integer);
+    procedure TellBody(Fault: Integer);
     procedure ReadHead;
     procedure ReadRequestLine(const Line: string);
     procedure HeadIsComplete;
@@ -724,6 +733,8 @@ begin
   if FSocket <> nil then
     FHandler.Closed(FSocket);
   FSocket.Free;
+  if FState in [csBody..csTrailer] then
+    TellBody(-1);
   FRequest.Free;
   FFile.Free;
   inherited Destroy;
@@ -835,7 +846,11 @@ begin
       if (FState = Before) and (FAt = At) then Exit;
     end;
   except
-    on E: ERefuse do Refuse(E.Status);
+    on E: ERefuse do
+    begin
+      TellBody(E.Status);
+      Refuse(E.Status);
+    end;
   end;
 end;
 
@@ -866,6 +881,18 @@ begin
   Inc(FBodyUsed, Count);
   Inc(FAt, Count);
   Dec(FNeeded, Count);
+  TellBody(0);
+end;
+
+procedure TClient.TellBody(Fault: Integer);
+var
+  Total: Int64;
+begin
+  if not Assigned(OnReceive) or (FRequest = nil) or (FRequest.Method <> 'POST') then Exit;
+  Total := 0;
+  if FState = csBody then
+    Total := FBodyUsed + FNeeded;
+  OnReceive(FRequest.Target, FBodyUsed, Total, Fault);
 end;
 
 procedure TClient.ReadRequestLine(const Line: string);

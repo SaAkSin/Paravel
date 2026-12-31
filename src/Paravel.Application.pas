@@ -939,6 +939,8 @@ begin
       { Threads may still hang, and the memory may be broken. }
       LeaveNow(1);
     end;
+    if Assigned(OnServerEnd) then
+      OnServerEnd;
     Say('Server stopped');
   finally
     FreeAndNil(FServer);

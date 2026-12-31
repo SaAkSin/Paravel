@@ -29,6 +29,7 @@
 | `Paravel.Ai` | 언어 모델의 에이전트, 도구, 대화, 임베딩 |
 | `Paravel.Mcp` | 다른 프로그램의 언어 모델이 쓰는 도구. MCP 서버 |
 | `Paravel.Mail`, `Paravel.HttpClient`, `Paravel.Storage` | 메일, 다른 서버에 하는 요청, 파일 저장소 |
+| `Paravel.Uploads` | 올린 파일을 misihi-nano의 모듈로 검사하고 저장하기, 상태와 진행률([파일 업로드](uploads.md)) |
 | `Paravel.Process` | 다른 프로그램 실행 |
 | `Paravel.Lang` | 여러 언어의 글 |
 | `Paravel.Database` | SQLite, MySQL, PostgreSQL 접속, 스키마, 마이그레이션, 시더 |
