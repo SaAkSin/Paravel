@@ -190,6 +190,11 @@ tests/run.sh
 
 ## 릴리스 이력
 
+* 0.8.0
+    * 추가: 올라온 파일을 [misihi-nano](https://github.com/SaAkSin/misihi-nano)의 모듈이 VM 안에서 검사하고, 통과한 파일만 저장하는 `Paravel.Uploads`. 방문자는 받는 중, 검사 중, 저장 중의 상태와 진행률을 물어봅니다. [파일 업로드](docs/uploads.md)
+    * 추가: 올릴 수 있는 형식과 크기를 정하는 `UPLOAD_ALLOW`, `UPLOAD_BLOCK`, `UPLOAD_MAX`와 그 밖의 `UPLOAD_` 설정
+    * 추가: 큰 파일을 조각으로 받아 디스크에 이어 쓰기. S3에는 나누어 보냅니다
+    * 변경: 모듈을 정한 프로그램에서는 `Store`와 `PutFile`도 검사를 통과한 파일만 저장. 모듈을 정하지 않으면 전과 같습니다
 * 0.7.0
     * 추가: 답이 너무 오래 걸리거나 메모리 오류가 잇따르면 서버가 오류로 끝나서 systemd가 다시 켜게 하는 `SERVER_TIMEOUT`과 `SERVER_MEMORY_ERRORS`. 적지 않으면 전과 같습니다
 * 0.6.2
