@@ -888,7 +888,8 @@ procedure TClient.TellBody(Fault: Integer);
 var
   Total: Int64;
 begin
-  if not Assigned(OnReceive) or (FRequest = nil) or (FRequest.Method <> 'POST') then Exit;
+  if not Assigned(OnReceive) or (FRequest = nil) or
+    (FRequest.Method <> 'POST') and (FRequest.Method <> 'PUT') then Exit;
   Total := 0;
   if FState = csBody then
     Total := FBodyUsed + FNeeded;

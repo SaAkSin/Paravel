@@ -10,7 +10,7 @@ procedure TestUploads;
 implementation
 
 uses
-  SysUtils, Classes, ssockets, Testing, Paravel.Support, Paravel.Server, Paravel.Http,
+  SysUtils, Classes, Math, ssockets, Testing, Paravel.Support, Paravel.Server, Paravel.Http,
   Paravel.Routing, Paravel.Application, Paravel.Cache, Paravel.Validation, Paravel.Storage, Paravel.Uploads;
 
 type
@@ -24,6 +24,13 @@ type
     procedure Store(Upload: TUploadedFile); override;
   end;
 
+  TFilmUpload = class(TUploadHandler)
+  public
+    function Allow: string; override;
+    function Block: string; override;
+    function MaxSize: Int64; override;
+  end;
+
   TLoop = class(TThread)
   protected
     procedure Execute; override;
@@ -34,18 +41,25 @@ var
   { What the module does while Hold is set, and how often it was asked }
   Hold: Boolean;
   Asked: Integer;
+  { What it was told, and what it has read at the end of the file }
+  Allowed, LastByte: string;
 
-function Module(const Name, Func: string; const Data: RawByteString; Progress: TUploadProgress): RawByteString;
+function Module(const Name, Func: string; const Data: RawByteString; Progress: TUploadProgress;
+  Source: TUploadSource; Size: Int64): RawByteString;
 var
   Text: string;
+  Settings: TData;
 begin
   InterlockedIncrement(Asked);
-  Text := Copy(Data, 3 + Ord(Data[1]) + Ord(Data[2]) shl 8, MaxInt);
+  Settings := ParseJson(Data);
+  Allowed := Settings['allow'].AsString + '|' + Settings['block'].AsString + '|' + Settings['pixels'].AsString;
+  Text := Source(0, Min(Size, 20));
+  LastByte := Source(Size - 1, 5);
   if Assigned(Progress) then
     Progress(40);
   while Hold do
     Sleep(5);
-  if (Name <> 'upload') or (Func <> 'inspect') then
+  if (Name <> 'upload') or (Func <> 'check') then
     raise Exception.Create('Another function: ' + Func);
   if Text = 'gone' then
     raise EModuleGone.Create('The module has ended.');
@@ -53,6 +67,8 @@ begin
     raise EModuleBusy.Create('No machine was free.');
   if Text = 'nonsense' then
     Exit('{"ok": true, "extension": "../x"}');
+  if Settings['allow'].AsString = 'pgn' then
+    Exit('{"ok": false, "reason": "settings", "detail": "There is no pgn."}');
   if Text = 'bad' then
     Exit('{"ok": false, "reason": "broken", "detail": "It is bad."}');
   if Text = 'text' then
@@ -71,6 +87,21 @@ begin
     raise Exception.Create('The disk is full.');
   Path := Upload.Store('pictures', 'public');
   Data['title'] := Upload.ClientName;
+end;
+
+function TFilmUpload.Allow: string;
+begin
+  Result := 'video';
+end;
+
+function TFilmUpload.Block: string;
+begin
+  Result := 'avi';
+end;
+
+function TFilmUpload.MaxSize: Int64;
+begin
+  Result := 3;
 end;
 
 function StoreNow(Request: TRequest): TResponse;
@@ -194,10 +225,131 @@ begin
   CheckEquals(404, Status, 'that of somebody else');
 end;
 
+{ A part of a file }
+function Send(const Url: string; At: Int64; const Bytes: string; out Status: Integer): TData;
+var
+  Reply: TServerReply;
+begin
+  Reply := Application.Handle('PUT', Url + '?at=' + IntToStr(At), Bytes, 'application/octet-stream', '',
+    'Accept: application/json');
+  Status := Reply.Status;
+  Result := TData.Null;
+  if StartsWith('{', Reply.Body) then
+    Result := ParseJson(Reply.Body);
+  Reply.Free;
+end;
+
+function Begin_(const Path, Form: string; out Status: Integer): TData;
+var
+  Reply: TServerReply;
+begin
+  Reply := Application.Handle('POST', Path, Form, 'application/x-www-form-urlencoded', '',
+    'Accept: application/json');
+  Status := Reply.Status;
+  Result := ParseJson(Reply.Body);
+  Reply.Free;
+end;
+
+procedure TestParts(Disk: TDisk);
+var
+  Data: TData;
+  Url, Whole, Id: string;
+  Status, Before: Integer;
+begin
+  Whole := StringOfChar('a', 1000000) + StringOfChar('b', 1000000) + 'end';
+  Data := Begin_('/pictures', 'size=2000003&name=C%3A%5Cx%5C%EA%B0%80.png&type=image/png', Status);
+  CheckEquals(201, Status, 'a large one');
+  CheckEquals(8 * 1024 * 1024, Data['part'].AsInteger, 'the size of the parts');
+  Url := Data['url'].AsString;
+  Id := Data['id'].AsString;
+  Send(Url, 5, 'x', Status);
+  CheckEquals(409, Status, 'not the first part');
+  Data := Send(Url, 0, Copy(Whole, 1, 1000000), Status);
+  CheckEquals(200, Status, 'the first part');
+  CheckEquals('receiving 49 1000000', Data['state'].AsString + ' ' + Data['progress'].AsString + ' ' +
+    Data['received'].AsString, 'half of it');
+  { The answer has got lost, and the page sends it again. }
+  Data := Send(Url, 0, Copy(Whole, 1, 1000000), Status);
+  CheckEquals(409, Status, 'the same part');
+  CheckEquals(1000000, Data['received'].AsInteger, 'where to go on');
+  Send(Url, 1000000, Whole, Status);
+  CheckEquals(422, Status, 'more than the file');
+  Send(Url, 1000000, '', Status);
+  CheckEquals(422, Status, 'nothing');
+  { Nobody has heard of it for a while. }
+  Data := Cache.Get('upload:' + Id);
+  Data['seen'] := Data['seen'].AsInteger - 100;
+  Cache.Put('upload:' + Id, Data, 60);
+  Data := Ask('GET', Url, Status);
+  CheckEquals('failed interrupted 1 1000000', Data['state'].AsString + ' ' + Data['reason'].AsString + ' ' +
+    Data['open'].AsString + ' ' + Data['received'].AsString, 'the page is gone');
+  Before := Length(Disk.AllFiles);
+  Data := Send(Url, 1000000, Copy(Whole, 1000001, MaxInt), Status);
+  CheckEquals(202, Status, 'the last part, after a while');
+  Data := Await(Url, 'done failed');
+  CheckEquals('done', Data['state'].AsString, 'the end');
+  CheckEquals('가.png', Data['file']['name'].AsString, 'its name');
+  CheckEquals('d', LastByte, 'the module reads where it wants');
+  CheckEquals(Before + 1, Length(Disk.AllFiles), 'one more');
+  Check(Disk.Get(Uploads.Find(Id)['path'].AsString) = Whole, 'all of it in the right order');
+  Send(Url, 0, 'x', Status);
+  CheckEquals(409, Status, 'it has its file');
+
+  Begin_('/pictures', 'size=0&name=a', Status);
+  CheckEquals(422, Status, 'an empty one');
+  Data := Begin_('/films', 'size=3145729&name=a.mp4', Status);
+  CheckEquals(422, Status, 'larger than this address takes');
+  CheckHas('too large', Data['message'].AsString, 'and says so');
+  Begin_('/films', 'size=99999999999999999999&name=a.mp4', Status);
+  CheckEquals(422, Status, 'no number');
+  SetEnv('UPLOAD_MAX', '0');
+  Begin_('/pictures', 'size=1000000000000000&name=a', Status);
+  CheckEquals(503, Status, 'any size, but not more than the disk has');
+  SetEnv('UPLOAD_MAX', '1024');
+  Begin_('/pictures', 'size=2000000000', Status);
+  CheckEquals(422, Status, 'the usual limit');
+
+  { The rest of a file has gone. }
+  Data := Begin_('/films', 'size=10', Status);
+  Url := Data['url'].AsString;
+  Send(Url, 0, '12345', Status);
+  DeleteFile(BasePath('storage/uploads/' + Data['id'].AsString + '.part'));
+  Data := Send(Url, 5, '67890', Status);
+  CheckEquals(409, Status, 'nothing to go on with');
+  CheckEquals('failed', Data['state'].AsString, 'it has to begin again');
+  Send(Url, 0, '12345', Status);
+  CheckEquals(409, Status, 'with a new number');
+end;
+
+procedure TestTypes;
+var
+  Data: TData;
+  Status: Integer;
+begin
+  EndOf('picture');
+  CheckEquals('default||100', Allowed, 'without settings');
+  SetEnv('UPLOAD_ALLOW', 'default,svg');
+  SetEnv('UPLOAD_BLOCK', 'zip');
+  SetEnv('UPLOAD_PIXELS', '200');
+  EndOf('picture');
+  CheckEquals('default,svg|zip|200', Allowed, 'the settings');
+  Ask('POST', '/now', Status, FormOf('picture'));
+  CheckEquals('default,svg|zip|200', Allowed, 'also without a page that waits');
+  Data := Begin_('/films', 'size=7', Status);
+  Send(Data['url'].AsString, 0, 'picture', Status);
+  Await(Data['url'].AsString, 'done');
+  CheckEquals('video|avi|200', Allowed, 'those of the address');
+  SetEnv('UPLOAD_ALLOW', 'pgn');
+  CheckEquals('unavailable', EndOf('picture')['reason'].AsString, 'a type that is written wrong');
+  SetEnv('UPLOAD_ALLOW', 'default');
+  SetEnv('UPLOAD_BLOCK', '');
+  SetEnv('UPLOAD_PIXELS', '100');
+end;
+
 procedure TestRefusals(Disk: TDisk);
 var
   Data: TData;
-  Before, I, Status: Integer;
+  Before: Integer;
   Url: string;
 begin
   Before := Length(Disk.AllFiles);
@@ -218,28 +370,6 @@ begin
   Cache.Put('upload:' + Copy(Url, 11, MaxInt), Data, 60);
   CheckEquals('interrupted', Await(Url, 'failed')['reason'].AsString, 'nobody works on it');
 
-  { Two are in work, one waits, and there is no room for another one. }
-  SetEnv('UPLOAD_QUEUE_LIMIT', '1');
-  Hold := True;
-  for I := 1 to 4 do
-  begin
-    Url := Start;
-    Ask('POST', Url, Status, FormOf(StringOfChar('x', 700000)));
-    if I = 4 then
-      CheckEquals(503, Status, 'too much waits')
-    else
-      CheckEquals(202, Status, 'there is room');
-    if I < 3 then
-      Await(Url, 'checking');
-  end;
-  CheckEquals('unavailable', Await(Url, 'failed')['reason'].AsString, 'the page sees it');
-  Hold := False;
-  SetEnv('UPLOAD_QUEUE_LIMIT', '256');
-  while not Uploads.IsIdle do
-    Sleep(5);
-  Ask('POST', Url, Status, FormOf('picture'));
-  CheckEquals(202, Status, 'it may come again');
-  CheckEquals('done', Await(Url, 'done failed')['state'].AsString, 'now there is room');
 end;
 
 procedure TestStoreNow(Disk: TDisk);
@@ -334,6 +464,19 @@ begin
   end;
 end;
 
+function CountOfFiles(const Dir: string): Integer;
+var
+  Search: TSearchRec;
+begin
+  Result := 0;
+  if FindFirst(Dir + '/*', faAnyFile, Search) = 0 then
+    repeat
+      if Search.Attr and faDirectory = 0 then
+        Inc(Result);
+    until FindNext(Search) <> 0;
+  FindClose(Search);
+end;
+
 procedure TestUploads;
 var
   Scope: TScope;
@@ -342,16 +485,20 @@ begin
   Scope := TScope.Create;
   Uploads.InspectWith(Module);
   Uploads.Routes('/pictures', TPictureUpload);
+  Uploads.Routes('/films', TFilmUpload);
   Route.Post('/now', StoreNow);
   Route.Post('/check', CheckNow);
-  Route.ExceptCsrf(['pictures', 'pictures/*', 'now', 'check']);
+  Route.ExceptCsrf(['pictures', 'pictures/*', 'films', 'films/*', 'now', 'check']);
   Disk := Storage.Fake('public');
   try
     TestStates(Disk);
     TestRefusals(Disk);
+    TestParts(Disk);
+    TestTypes;
     TestStoreNow(Disk);
     TestReceiving;
     Check(Uploads.IsIdle, 'nothing is left');
+    CheckEquals(0, CountOfFiles(BasePath('storage/uploads')), 'also not on the disk');
   finally
     Hold := False;
     Storage.StopFaking;

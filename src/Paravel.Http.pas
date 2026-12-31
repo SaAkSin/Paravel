@@ -36,11 +36,14 @@ type
   { A file from a form with enctype="multipart/form-data" }
   TUploadedFile = class(TDataObject)
   private
-    FClientName, FContent, FContentType: string;
+    FClientName, FContent, FContentType, FFileName: string;
     FReport: TData;
     function GetSize: Int64;
+    function GetContent: string;
   public
     constructor CreateFrom(const AClientName, AContentType, AContent: string);
+    { For one that is on the disk, in the file AFileName. It stays there. }
+    constructor CreateFromFile(const AClientName, AContentType, AFileName: string);
     { Lets the module of Paravel.Uploads look at it, once. Returns what it says: ok, type,
       extension, width, height and so on, or reason. NULL when the program uses no module }
     function Inspect: TData;
@@ -64,7 +67,13 @@ type
     { As the browser says. Never use it as the name of a file. }
     property ClientName: string read FClientName;
     property ClientType: string read FContentType;
-    property Content: string read FContent;
+    { All of it. For a large file, take Part. }
+    property Content: string read GetContent;
+    { Offset begins with 0. Shorter at the end of the file }
+    function Part(Offset: Int64; Count: Integer): RawByteString;
+    { Where it is on the disk, or '' for one that is only in the memory. It goes when the
+      handler of Paravel.Uploads is done. }
+    property FileName: string read FFileName;
     property Size: Int64 read GetSize;
   end;
 
@@ -338,7 +347,7 @@ var
   InspectUpload: function(Upload: TUploadedFile): TData = nil;
   UploadMessage: function(const Reason, Name: string): string = nil;
   { nil without Paravel.Storage in the program }
-  StoreOnDisk: procedure(const Disk, Path, Content: string) = nil;
+  StoreOnDisk: procedure(const Disk, Path: string; Upload: TUploadedFile) = nil;
   FindUser: function(Request: TRequest): TModel = nil;
   { Paravel.Routing finds the model of a parameter, and raises EModelNotFound. }
   FindModel: function(Request: TRequest; const Name: string): TModel = nil;
@@ -496,6 +505,39 @@ begin
   FContent := AContent;
 end;
 
+constructor TUploadedFile.CreateFromFile(const AClientName, AContentType, AFileName: string);
+begin
+  CreateFrom(AClientName, AContentType, '');
+  FFileName := AFileName;
+end;
+
+function TUploadedFile.GetContent: string;
+begin
+  if FFileName = '' then
+    Result := FContent
+  else
+    Result := ReadFileText(FFileName);
+end;
+
+function TUploadedFile.Part(Offset: Int64; Count: Integer): RawByteString;
+var
+  Stream: TStream;
+begin
+  if (Offset < 0) or (Count < 1) or (Offset >= Size) then Exit('');
+  if Count > Size - Offset then
+    Count := Size - Offset;
+  if FFileName = '' then
+    Exit(Copy(FContent, Offset + 1, Count));
+  Stream := OpenToRead(FFileName);
+  try
+    Stream.Position := Offset;
+    SetLength(Result, Count);
+    Stream.ReadBuffer(Result[1], Count);
+  finally
+    Stream.Free;
+  end;
+end;
+
 function TUploadedFile.Inspect: TData;
 begin
   if FReport.IsNull and Assigned(InspectUpload) then
@@ -512,31 +554,37 @@ end;
 
 function TUploadedFile.GetSize: Int64;
 begin
-  Result := Length(FContent);
+  if FFileName = '' then
+    Result := Length(FContent)
+  else
+    Result := FileLength(FFileName);
 end;
 
 function TUploadedFile.MimeType: string;
+var
+  Head: string;
 begin
   Result := '';
+  Head := Part(0, 16);
   if not FReport.IsNull then
   begin
     { It has looked at more than the first bytes. }
     if FReport['ok'].AsBoolean then
       Result := FReport['type'].AsString;
   end
-  else if StartsWith(#$FF#$D8#$FF, FContent) then
+  else if StartsWith(#$FF#$D8#$FF, Head) then
     Result := 'image/jpeg'
-  else if StartsWith(#$89'PNG'#13#10#$1A#10, FContent) then
+  else if StartsWith(#$89'PNG'#13#10#$1A#10, Head) then
     Result := 'image/png'
-  else if StartsWith('GIF87a', FContent) or StartsWith('GIF89a', FContent) then
+  else if StartsWith('GIF87a', Head) or StartsWith('GIF89a', Head) then
     Result := 'image/gif'
-  else if StartsWith('RIFF', FContent) and (Copy(FContent, 9, 4) = 'WEBP') then
+  else if StartsWith('RIFF', Head) and (Copy(Head, 9, 4) = 'WEBP') then
     Result := 'image/webp'
-  else if StartsWith('BM', FContent) and (Size > 54) then
+  else if StartsWith('BM', Head) and (Size > 54) then
     Result := 'image/bmp'
-  else if StartsWith('%PDF-', FContent) then
+  else if StartsWith('%PDF-', Head) then
     Result := 'application/pdf'
-  else if StartsWith('PK'#3#4, FContent) then
+  else if StartsWith('PK'#3#4, Head) then
   begin
     { Office files are zip files as well. }
     Result := ContentTypeOf(FClientName);
@@ -597,18 +645,21 @@ begin
   Approve;
   if Assigned(StoreOnDisk) then
   begin
-    StoreOnDisk(Disk, Result, FContent);
+    StoreOnDisk(Disk, Result, Self);
     Exit;
   end;
   if Disk <> '' then
     raise EParavel.Create('The program needs Paravel.Storage for the disk ' + Disk + '.');
   ForceDirectories(ExtractFileDir(BasePath('storage/app/' + Result)));
-  WriteFileText(BasePath('storage/app/' + Result), FContent);
+  if FFileName = '' then
+    WriteFileText(BasePath('storage/app/' + Result), FContent)
+  else if not DuplicateFile(FFileName, BasePath('storage/app/' + Result)) then
+    raise EParavel.CreateFmt('"%s" cannot be written.', [Result]);
 end;
 
 function TUploadedFile.PictureSize(out Width, Height: Integer): Boolean;
 var
-  Kind, Part: string;
+  Kind, Part, Whole: string;
   At, Size: Integer;
 
   { A number of several bytes, with the largest one first or last }
@@ -617,18 +668,25 @@ var
     I: Integer;
   begin
     Result := 0;
-    if Index + Count - 1 > Length(FContent) then Exit;
+    if Index + Count - 1 > Length(Whole) then Exit;
     for I := 0 to Count - 1 do
       if LargeFirst then
-        Result := Result shl 8 or Ord(FContent[Index + I])
+        Result := Result shl 8 or Ord(Whole[Index + I])
       else
-        Result := Result or Ord(FContent[Index + I]) shl (8 * I);
+        Result := Result or Ord(Whole[Index + I]) shl (8 * I);
   end;
 
 begin
   Width := 0;
   Height := 0;
+  if FReport.Has('width') and FReport.Has('height') then
+  begin
+    Width := FReport['width'].AsInteger;
+    Height := FReport['height'].AsInteger;
+    Exit((Width > 0) and (Height > 0));
+  end;
   Kind := MimeType;
+  Whole := Content;
   if Kind = 'image/png' then
   begin
     Width := Number(17, 4, True);
@@ -647,7 +705,7 @@ begin
   end
   else if Kind = 'image/webp' then
   begin
-    Part := Copy(FContent, 13, 4);
+    Part := Copy(Whole, 13, 4);
     if Part = 'VP8 ' then
     begin
       Width := Number(27, 2, False) and $3FFF;
@@ -668,14 +726,14 @@ begin
   begin
     { Parts with a length, until the one that describes the picture }
     At := 3;
-    while (At + 8 <= Length(FContent)) and (FContent[At] = #$FF) do
+    while (At + 8 <= Length(Whole)) and (Whole[At] = #$FF) do
     begin
-      if FContent[At + 1] = #$FF then
+      if Whole[At + 1] = #$FF then
       begin
         Inc(At);
         Continue;
       end;
-      if (FContent[At + 1] in [#$C0..#$CF]) and not (FContent[At + 1] in [#$C4, #$C8, #$CC]) then
+      if (Whole[At + 1] in [#$C0..#$CF]) and not (Whole[At + 1] in [#$C4, #$C8, #$CC]) then
       begin
         Height := Number(At + 5, 2, True);
         Width := Number(At + 7, 2, True);

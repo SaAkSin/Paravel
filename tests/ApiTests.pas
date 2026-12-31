@@ -299,9 +299,22 @@ procedure TestDisk(Disk: TDisk);
   end;
 
 var
-  What: string;
+  What, Name, Text: string;
+  I: Integer;
 begin
   What := Disk.Name + ': ';
+  { From the disk, and in several parts for a service }
+  Name := BasePath('storage/large.bin');
+  ForceDirectories(BasePath('storage'));
+  SetLength(Text, 40 * 1024 * 1024 + 7);
+  for I := 1 to Length(Text) do
+    Text[I] := AnsiChar(I * 31 div 7 and $FF);
+  WriteFileText(Name, Text);
+  Name := Disk.PutFile('large', TUploadedFile.CreateFromFile('a.bin', '', Name));
+  DeleteFile(BasePath('storage/large.bin'));
+  CheckEquals(Length(Text), Disk.Size(Name), What + 'the size of a large file');
+  Check(Disk.Get(Name) = Text, What + 'a large file');
+  Disk.DeleteDirectory('large');
   Disk.Put('a/한글 file.txt', 'one'#0'two');
   Check(Disk.Exists('a/한글 file.txt') and Disk.Missing('a/none.txt'), What + 'there or not');
   CheckEquals('one'#0'two', Disk.Get('a/한글 file.txt'), What + 'the content');

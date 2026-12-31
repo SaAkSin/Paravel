@@ -71,6 +71,11 @@ function IsShortName(const Root, Path: string): Boolean;
 function OpenToRead(const FileName: string): TStream;
 { Gives Source the name of Target, whether there is a Target or not }
 function ReplaceFile(const Source, Target: string): Boolean;
+{ The same file under a second name, or a copy of it where that cannot be. False when it cannot
+  be written }
+function DuplicateFile(const Source, Target: string): Boolean;
+{ Bytes that this program can still write into the folder, or -1 }
+function FreeSpace(const Dir: string): Int64;
 { Waits until no other thread or program has the lock. THandle(-1) when Name cannot be written }
 function LockByFile(const Name: string): THandle;
 procedure UnlockByFile(Handle: THandle);
@@ -178,6 +183,32 @@ begin
     Result := Concat(Result, [Env[I * 2] + '=' + Env[I * 2 + 1]]);
 end;
 
+{ In pieces, so that the size does not matter }
+function CopyOf(const Source, Target: string): Boolean;
+var
+  Input: TStream;
+  Output: TFileStream;
+begin
+  Result := False;
+  try
+    Input := OpenToRead(Source);
+    try
+      Output := TFileStream.Create(Target, fmCreate);
+      try
+        if Input.Size > 0 then
+          Output.CopyFrom(Input, Input.Size);
+        Result := True;
+      finally
+        Output.Free;
+      end;
+    finally
+      Input.Free;
+    end;
+  except
+    on E: EStreamError do ;
+  end;
+end;
+
 {$ifdef UNIX}
 
 procedure RandomBytes(out Data; Count: Integer);
@@ -215,6 +246,20 @@ end;
 function ReplaceFile(const Source, Target: string): Boolean;
 begin
   Result := RenameFile(Source, Target);
+end;
+
+function DuplicateFile(const Source, Target: string): Boolean;
+begin
+  Result := (fpLink(PChar(Source), PChar(Target)) = 0) or CopyOf(Source, Target);
+end;
+
+function FreeSpace(const Dir: string): Int64;
+var
+  Info: TStatFS;
+begin
+  Result := -1;
+  if fpStatFS(PChar(Dir), @Info) = 0 then
+    Result := Int64(Info.bavail) * Info.bsize;
 end;
 
 function LockByFile(const Name: string): THandle;
@@ -787,6 +832,20 @@ begin
       raise EFOpenError.CreateFmt('Unable to open file "%s": %s', [FileName, SysErrorMessage(Error)]);
     Sleep(5);
   until False;
+end;
+
+function DuplicateFile(const Source, Target: string): Boolean;
+begin
+  Result := CopyOf(Source, Target);
+end;
+
+function FreeSpace(const Dir: string): Int64;
+var
+  Free, Total: TLargeInteger;
+begin
+  Result := -1;
+  if GetDiskFreeSpaceExW(PWideChar(UTF8Decode(Dir)), Free, Total, nil) then
+    Result := Free;
 end;
 
 function ReplaceFile(const Source, Target: string): Boolean;
